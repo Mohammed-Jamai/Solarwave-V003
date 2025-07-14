@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Roof/Obstacle Pin Annotator</title>
+  <style>
+    #canvas { border: 1px solid #333; cursor: crosshair; }
+    .controls { margin: 10px 0; }
+    .pin { width: 12px; height: 12px; border-radius: 50%; position: absolute; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <h2>Place Blue (Usable) and Red (Obstacle) Pins</h2>
+  <div class="controls">
+    <label><input type="radio" name="pinType" value="blue" checked> Blue (Usable)</label>
+    <label><input type="radio" name="pinType" value="red"> Red (Obstacle)</label>
+    <button onclick="exportPins()">Export Pins as JSON</button>
+    <input type="file" id="imgInput" accept="image/*">
+    <button onclick="showBase64Input()">Paste Overlay Image (Base64)</button>
+  </div>
+  <div id="base64InputDiv" style="display:none; margin-bottom:10px;">
+    <textarea id="base64Input" rows="3" cols="80" placeholder="Paste base64 string from API overlay_image here..."></textarea>
+    <button onclick="loadBase64Image()">Load Image</button>
+    <button onclick="hideBase64Input()">Cancel</button>
+  </div>
+  <canvas id="canvas"></canvas>
+  <pre id="output"></pre>
+  <script>
+    let pins = { blue: [], red: [] };
+    let img = new Image();
+    let canvas = document.getElementById('canvas');
+    let ctx = canvas.getContext('2d');
+    let pinType = 'blue';
+
+    document.querySelectorAll('input[name=pinType]').forEach(radio => {
+      radio.onchange = () => pinType = radio.value;
+    });
+
+    document.getElementById('imgInput').onchange = function(e) {
+      let file = e.target.files[0];
+      if (!file) return;
+      let reader = new FileReader();
+      reader.onload = function(evt) {
+        img.src = evt.target.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    function showBase64Input() {
+      document.getElementById('base64InputDiv').style.display = 'block';
+    }
+    function hideBase64Input() {
+      document.getElementById('base64InputDiv').style.display = 'none';
+    }
+    function loadBase64Image() {
+      let b64 = document.getElementById('base64Input').value.trim();
+      if (b64.startsWith('data:image')) {
+        img.src = b64;
+      } else {
+        img.src = 'data:image/png;base64,' + b64;
+      }
+      hideBase64Input();
+    }
+
+    img.onload = function() {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      draw();
+    };
+
+    canvas.onclick = function(e) {
+      let rect = canvas.getBoundingClientRect();
+      let x = Math.round(e.clientX - rect.left);
+      let y = Math.round(e.clientY - rect.top);
+      pins[pinType].push([x, y]);
+      draw();
+    };
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0);
+      pins.blue.forEach(([x, y]) => {
+        ctx.fillStyle = 'blue';
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
+      pins.red.forEach(([x, y]) => {
+        ctx.fillStyle = 'red';
+        ctx.beginPath();
+        ctx.arc(x, y, 6, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.strokeStyle = 'white';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
+    }
+
+    function exportPins() {
+      let output = {
+        roof_point_prompt: pins.blue,
+        roof_point_label: pins.blue.map(() => 1),
+        obstacle_point_prompt: pins.red,
+        obstacle_point_label: pins.red.map(() => 1)
+      };
+      document.getElementById('output').textContent = JSON.stringify(output, null, 2);
+    }
+  </script>
+</body>
+</html>

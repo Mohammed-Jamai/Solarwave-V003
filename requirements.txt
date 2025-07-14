@@ -1,0 +1,12 @@
+torch
+opencv-python
+segment-anything
+numpy
+fastapi
+uvicorn
+python-multipart
+scikit-learn
+scikit-image
+scipy
+matplotlib
+shapely
