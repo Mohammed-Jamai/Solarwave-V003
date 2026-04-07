@@ -1,0 +1,40 @@
+{
+  "roof_point_prompt": [
+    [
+      60,
+      48
+    ],
+    [
+      60,
+      68
+    ],
+    [
+      98,
+      68
+    ],
+    [
+      95,
+      23
+    ],
+    [
+      86,
+      48
+    ]
+  ],
+  "roof_point_label": [
+    1,
+    1,
+    1,
+    1,
+    1
+  ],
+  "obstacle_point_prompt": [
+    [
+      64,
+      28
+    ]
+  ],
+  "obstacle_point_label": [
+    1
+  ]
+}

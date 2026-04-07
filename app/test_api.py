@@ -2,12 +2,22 @@
 Test script for the /process-image endpoint of the FastAPI app.
 
 Usage:
-    python test_api.py --image path/to/image.jpg [--region '[ [x1,y1], [x2,y2], ... ]']
+    python test_api.py --image path/to/image.jpg [--prompts roof_pins.json]
 
-Example:
+Roof / obstacle points from the local web UI:
+    Open pin_annotator.html in the browser, load the same image, place blue (roof)
+    and red (obstacle) pins, click the control that fills the JSON output, copy
+    into a file e.g. roof_pins.json, then:
+
+    python test_api.py --image image/3allah.png --prompts roof_pins.json
+
+The JSON shape matches the API form fields:
+    roof_point_prompt, roof_point_label, obstacle_point_prompt, obstacle_point_label
+
+Without --prompts, roof/obstacle SAM prompts are omitted (API uses region or defaults).
+
+Example with region only:
     python test_api.py --image sample.jpg --region '[[100,100],[100,300],[300,300],[300,100]]'
-
-This script prints the polygon coordinates and saves the result image as result.png.
 """
 import requests
 import argparse
@@ -20,92 +30,35 @@ def main():
 
     parser = argparse.ArgumentParser(description="Test the /process-image API endpoint.")
     parser.add_argument('--image', required=True, help='Path to the image file to upload')
+    parser.add_argument('--prompts', '-p', metavar='FILE', default=None,
+                        help='JSON file from pin_annotator.html (roof_point_prompt, obstacle_point_prompt, labels)')
     parser.add_argument('--region', required=False, help='Region coordinates as a JSON string, e.g. "[[100,100],[200,200],[200,100]]"')
     parser.add_argument('--disable-preprocessing', action='store_true', help='Disable all image preprocessing before SAM (for debugging)')
     parser.add_argument('--roof-type', choices=['flat', 'tilted'], default='flat', help='Roof type: flat or tilted (default: flat)')
     parser.add_argument('--meters-per-pixel', type=float, default=0.3, help='Scale: meters per pixel (default: 0.3)')
     args = parser.parse_args()
 
-    files = {'image': open(args.image, 'rb')}
     data = {}
     if args.region:
         data['region_coordinates'] = args.region
     if args.disable_preprocessing:
         data['disable_preprocessing'] = 'true'
-    
-    # Add roof type parameter
+
     data['roof_type'] = args.roof_type
     data['meters_per_pixel'] = str(args.meters_per_pixel)
 
-    # --- USER: Paste your JSON strings for point prompts here ---
-    # Example:
-    # point_prompt_json = '''{
-    #   "roof_point_prompt": [[51,105],[110,44],[159,93],[85,153]],
-    #   "roof_point_label": [1,1,1,1],
-    #   "obstacle_point_prompt": [[97,81],[132,130],[130,69],[79,114]],
-    #   "obstacle_point_label": [1,1,1,1]
-    # }'''
-    point_prompt_json = '''{
-  "roof_point_prompt": [
-    [
-      113,
-      36
-    ],
-    [
-      46,
-      95
-    ],
-    [
-      88,
-      159
-    ],
-    [
-      165,
-      99
-    ]
-  ],
-  "roof_point_label": [
-    1,
-    1,
-    1,
-    1
-  ],
-  "obstacle_point_prompt": [
-    [
-      131,
-      68
-    ],
-    [
-      102,
-      82
-    ],
-    [
-      77,
-      109
-    ],
-    [
-      131,
-      130
-    ]
-  ],
-  "obstacle_point_label": [
-    1,
-    1,
-    1,
-    1
-  ]
-}'''
-    
-    try:
-        point_data = json.loads(point_prompt_json)
-        # Convert lists to JSON strings for form fields
+    if args.prompts:
+        with open(args.prompts, 'r', encoding='utf-8') as pf:
+            point_data = json.load(pf)
         for k, v in point_data.items():
             data[k] = json.dumps(v)
-    except Exception as e:
-        print("Warning: Could not parse point prompt JSON. Skipping.", e)
+        print(f"Loaded prompts from {args.prompts}")
+    else:
+        print("No --prompts file: roof/obstacle point prompts omitted (SAM uses region or image center).")
 
     print(f"Sending request to {API_URL} ...")
-    response = requests.post(API_URL, files=files, data=data)
+    with open(args.image, 'rb') as img_f:
+        response = requests.post(API_URL, files={'image': img_f}, data=data)
 
     if response.status_code == 200:
         result = response.json()

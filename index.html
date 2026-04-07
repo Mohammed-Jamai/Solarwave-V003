@@ -1,0 +1,1880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Solar Estimation Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #f0f9ff 0%, #e1f5fe 100%);
+            min-height: 100vh;
+        }
+        
+        .step-card {
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.05);
+            transition: all 0.3s ease;
+        }
+        
+        .step-card.active {
+            box-shadow: 0 15px 30px rgba(0, 0, 0, 0.1);
+            transform: translateY(-5px);
+        }
+        
+        .step-indicator {
+            transition: all 0.3s ease;
+        }
+        
+        .step-indicator.completed {
+            background-color: #22c55e;
+        }
+        
+        .step-indicator.active {
+            background-color: #3b82f6;
+        }
+        
+        .progress-bar {
+            height: 4px;
+            background-color: #e2e8f0;
+            position: relative;
+            margin: 0 auto;
+            border-radius: 4px;
+        }
+        
+        .progress-bar-fill {
+            height: 100%;
+            background-color: #3b82f6;
+            border-radius: 4px;
+            transition: width 0.3s ease;
+        }
+        
+        .btn-next, .btn-prev, .btn-submit {
+            transition: all 0.2s ease;
+        }
+        
+        .btn-next:hover, .btn-submit:hover {
+            background-color: #2563eb;
+        }
+        
+        .btn-prev:hover {
+            background-color: #f1f5f9;
+        }
+        
+        .slider-container {
+            position: relative;
+            width: 100%;
+            padding: 1rem 0;
+        }
+        
+        .slider {
+            -webkit-appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 4px;
+            background: #e2e8f0;
+            outline: none;
+        }
+        
+        .slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+            border: 2px solid white;
+        }
+        
+        .slider::-moz-range-thumb {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+            border: 2px solid white;
+        }
+        
+        .slider-value {
+            position: absolute;
+            top: -30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #3b82f6;
+            color: white;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 0.875rem;
+            font-weight: 500;
+            white-space: nowrap;
+            transition: left 0.2s ease;
+        }
+        
+        .slider-value::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 5px;
+            border-style: solid;
+            border-color: #3b82f6 transparent transparent transparent;
+        }
+        
+        .slider-labels {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 8px;
+            color: #64748b;
+            font-size: 0.75rem;
+        }
+        
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 50px;
+            height: 24px;
+        }
+        
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        
+        .toggle-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #cbd5e1;
+            transition: .4s;
+            border-radius: 24px;
+        }
+        
+        .toggle-slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+        
+        input:checked + .toggle-slider {
+            background-color: #3b82f6;
+        }
+        
+        input:checked + .toggle-slider:before {
+            transform: translateX(26px);
+        }
+        
+        .chart-container {
+            position: relative;
+            height: 200px;
+            margin-top: 2.5rem;
+            padding-bottom: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .chart-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+        
+        .chart-bar {
+            position: absolute;
+            bottom: 30px;
+            width: 7%;
+            background-color: #3b82f6;
+            border-radius: 4px 4px 0 0;
+            transition: height 0.5s ease;
+        }
+        
+        .chart-label {
+            position: absolute;
+            bottom: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.75rem;
+            color: #64748b;
+            white-space: nowrap;
+        }
+        
+        .chart-value {
+            position: absolute;
+            top: -20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.75rem;
+            color: #3b82f6;
+            font-weight: 500;
+        }
+        
+        .consumption-profile {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 1rem;
+        }
+        
+        .profile-option {
+            flex: 1 0 calc(33.333% - 8px);
+            min-width: 120px;
+            padding: 12px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        
+        .profile-option:hover {
+            border-color: #bfdbfe;
+            background-color: #f0f7ff;
+        }
+        
+        .profile-option.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .profile-icon {
+            font-size: 1.5rem;
+            margin-bottom: 8px;
+        }
+        
+        .profile-label {
+            font-size: 0.875rem;
+            font-weight: 500;
+            color: #334155;
+        }
+        
+        .profile-description {
+            font-size: 0.75rem;
+            color: #64748b;
+            margin-top: 4px;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .animate-fade-in {
+            animation: fadeIn 0.3s ease forwards;
+        }
+        
+        .monthly-input {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }
+        
+        .input-group {
+            margin-bottom: 12px;
+        }
+        
+        .input-group label {
+            display: block;
+            font-size: 0.875rem;
+            color: #64748b;
+            margin-bottom: 4px;
+        }
+        
+        .input-group input {
+            width: 100%;
+            padding: 8px 12px;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            font-size: 0.875rem;
+            transition: border-color 0.2s ease;
+        }
+        
+        .input-group input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        }
+        
+        .input-group input::-webkit-outer-spin-button,
+        .input-group input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        
+        .input-group input[type=number] {
+            -moz-appearance: textfield;
+        }
+        
+        .input-prefix {
+            position: relative;
+        }
+        
+        .input-prefix input {
+            padding-left: 24px;
+        }
+        
+        .input-prefix::before {
+            content: "$";
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #64748b;
+            font-size: 0.875rem;
+        }
+        
+        .chart-axis {
+            position: absolute;
+            left: 0;
+            bottom: 30px;
+            width: 100%;
+            height: 1px;
+            background-color: #cbd5e1;
+        }
+        
+        .chart-container::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            bottom: 30px;
+            width: 100%;
+            height: 200px;
+            background: linear-gradient(to top, rgba(243, 244, 246, 0.1) 0%, rgba(243, 244, 246, 0) 100%);
+            pointer-events: none;
+            z-index: -1;
+        }
+        
+        @media (max-width: 768px) {
+            .layout-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .monthly-input {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+        
+        @media (max-width: 480px) {
+            .monthly-input {
+                grid-template-columns: 1fr;
+            }
+            
+            .stories-selector, .tilt-options {
+                flex-wrap: wrap;
+            }
+            
+            .story-option, .tilt-option {
+                flex: 1 0 calc(50% - 4px);
+                margin-bottom: 8px;
+            }
+        }
+        
+        .chart-column {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            height: 100%;
+        }
+        
+        /* Provider card styles */
+        .provider-card {
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 16px;
+            transition: all 0.2s ease;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        
+        .provider-card:hover {
+            border-color: #bfdbfe;
+            background-color: #f8fafc;
+        }
+        
+        .provider-card.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .provider-logo {
+            width: 60px;
+            height: 60px;
+            background-color: #f1f5f9;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 16px;
+            flex-shrink: 0;
+        }
+        
+        .provider-info {
+            flex-grow: 1;
+        }
+        
+        .provider-name {
+            font-weight: 600;
+            color: #334155;
+            margin-bottom: 4px;
+        }
+        
+        .provider-details {
+            font-size: 0.875rem;
+            color: #64748b;
+        }
+        
+        .provider-rate {
+            font-weight: 500;
+            color: #0f766e;
+        }
+        
+        .region-selector {
+            margin-bottom: 20px;
+        }
+        
+        .region-selector select {
+            width: 100%;
+            padding: 10px 16px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.875rem;
+            transition: all 0.2s ease;
+            background-color: white;
+        }
+        
+        .region-selector select:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        }
+        
+        /* Roof type and building styles */
+        .roof-option {
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 16px;
+            transition: all 0.2s ease;
+            cursor: pointer;
+            text-align: center;
+        }
+        
+        .roof-option:hover {
+            border-color: #bfdbfe;
+            background-color: #f8fafc;
+        }
+        
+        .roof-option.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .roof-icon {
+            width: 100px;
+            height: 100px;
+            margin: 0 auto 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .roof-icon svg {
+            width: 100%;
+            height: 100%;
+        }
+        
+        .roof-name {
+            font-weight: 600;
+            color: #334155;
+            margin-bottom: 4px;
+        }
+        
+        .roof-description {
+            font-size: 0.875rem;
+            color: #64748b;
+        }
+        
+        .stories-selector {
+            display: flex;
+            gap: 8px;
+            margin-top: 16px;
+        }
+        
+        .story-option {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        
+        .story-option:hover {
+            border-color: #bfdbfe;
+            background-color: #f8fafc;
+        }
+        
+        .story-option.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .story-number {
+            font-weight: 600;
+            color: #334155;
+            font-size: 1.125rem;
+        }
+        
+        .story-label {
+            font-size: 0.75rem;
+            color: #64748b;
+            margin-top: 4px;
+        }
+        
+        .tilt-options {
+            display: flex;
+            gap: 8px;
+            margin-top: 16px;
+        }
+        
+        .tilt-option {
+            flex: 1;
+            padding: 12px;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        
+        .tilt-option:hover {
+            border-color: #bfdbfe;
+            background-color: #f8fafc;
+        }
+        
+        .tilt-option.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .tilt-value {
+            font-weight: 600;
+            color: #334155;
+            font-size: 1.125rem;
+        }
+        
+        .tilt-label {
+            font-size: 0.75rem;
+            color: #64748b;
+            margin-top: 4px;
+        }
+        
+        .custom-provider-card {
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 16px;
+            transition: all 0.2s ease;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            margin-top: 16px;
+            background-color: #f8fafc;
+        }
+        
+        .custom-provider-card:hover {
+            border-color: #bfdbfe;
+            background-color: #f0f7ff;
+        }
+        
+        .custom-provider-card.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .custom-provider-logo {
+            width: 60px;
+            height: 60px;
+            background-color: #e2e8f0;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 16px;
+            flex-shrink: 0;
+        }
+        
+        .custom-rate-container {
+            margin-top: 16px;
+            padding: 16px;
+            border-radius: 8px;
+            background-color: #f8fafc;
+            border: 1px solid #e2e8f0;
+            display: none;
+        }
+        
+        .custom-rate-container.visible {
+            display: block;
+            animation: fadeIn 0.3s ease forwards;
+        }
+        
+        .address-input {
+            margin-bottom: 16px;
+        }
+        
+        .address-input input {
+            width: 100%;
+            padding: 10px 16px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.875rem;
+            transition: border-color 0.2s ease;
+        }
+        
+        .address-input input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        }
+        
+        .map-container {
+            width: 100%;
+            height: 250px;
+            background-color: #f1f5f9;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            overflow: hidden;
+            position: relative;
+        }
+        
+        .map-placeholder {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #64748b;
+        }
+        
+        .map-placeholder svg {
+            margin-bottom: 8px;
+        }
+        
+        /* Location page specific styles */
+        .location-option {
+            border: 2px solid #e2e8f0;
+            border-radius: 10px;
+            padding: 16px;
+            transition: all 0.2s ease;
+            cursor: pointer;
+            margin-bottom: 12px;
+        }
+        
+        .location-option:hover {
+            border-color: #bfdbfe;
+            background-color: #f8fafc;
+        }
+        
+        .location-option.selected {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+        
+        .location-option-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        
+        .location-option-icon {
+            width: 40px;
+            height: 40px;
+            background-color: #f1f5f9;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 12px;
+            flex-shrink: 0;
+        }
+        
+        .location-option-title {
+            font-weight: 600;
+            color: #334155;
+        }
+        
+        .location-option-description {
+            font-size: 0.875rem;
+            color: #64748b;
+            margin-left: 52px;
+        }
+        
+        .search-container {
+            position: relative;
+            margin-bottom: 24px;
+        }
+        
+        .search-container input {
+            width: 100%;
+            padding: 12px 16px 12px 42px;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            font-size: 0.875rem;
+            transition: all 0.2s ease;
+            background-color: white;
+        }
+        
+        .search-container input:focus {
+            outline: none;
+            border-color: #3b82f6;
+            box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+        }
+        
+        .search-icon {
+            position: absolute;
+            left: 14px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #94a3b8;
+        }
+        
+        .or-divider {
+            display: flex;
+            align-items: center;
+            margin: 24px 0;
+            color: #64748b;
+        }
+        
+        .or-divider::before,
+        .or-divider::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background-color: #e2e8f0;
+        }
+        
+        .or-divider span {
+            padding: 0 16px;
+            font-size: 0.875rem;
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-4xl mx-auto">
+        <div class="text-center mb-8">
+            <h1 class="text-3xl font-bold text-gray-800 mb-2">Solar Energy Estimation Tool</h1>
+            <p class="text-gray-600">Find out how much you could save with solar energy</p>
+        </div>
+        
+        <!-- Progress Steps -->
+        <div class="flex justify-between items-center mb-8 px-2">
+            <div class="flex items-center w-full">
+                <div class="step-indicator active rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">1</div>
+                <div class="flex-1 h-1 mx-2">
+                    <div class="progress-bar">
+                        <div class="progress-bar-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="step-indicator bg-gray-300 rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">2</div>
+                <div class="flex-1 h-1 mx-2">
+                    <div class="progress-bar">
+                        <div class="progress-bar-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="step-indicator bg-gray-300 rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">3</div>
+                <div class="flex-1 h-1 mx-2">
+                    <div class="progress-bar">
+                        <div class="progress-bar-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="step-indicator bg-gray-300 rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">4</div>
+                <div class="flex-1 h-1 mx-2">
+                    <div class="progress-bar">
+                        <div class="progress-bar-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="step-indicator bg-gray-300 rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">5</div>
+                <div class="flex-1 h-1 mx-2">
+                    <div class="progress-bar">
+                        <div class="progress-bar-fill" style="width: 0%"></div>
+                    </div>
+                </div>
+                <div class="step-indicator bg-gray-300 rounded-full h-8 w-8 flex items-center justify-center text-white font-medium">6</div>
+            </div>
+        </div>
+        
+        <!-- Form Cards Container -->
+        <div class="relative">
+            <!-- Step 1: Location -->
+            <div id="step1" class="step-card active bg-white rounded-xl p-6 md:p-8 mb-6">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">Where is your property located?</h2>
+                <p class="text-sm text-gray-600 mb-6">We'll use this to determine solar potential based on your local climate and sunlight patterns.</p>
+                
+                <div class="search-container">
+                    <div class="search-icon">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                            <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" />
+                        </svg>
+                    </div>
+                    <input type="text" id="addressSearch" placeholder="Search for your address" class="w-full">
+                </div>
+                
+                <div class="location-option" data-location="current">
+                    <div class="location-option-header">
+                        <div class="location-option-icon">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                        </div>
+                        <div class="location-option-title">Use my current location</div>
+                    </div>
+                    <div class="location-option-description">We'll detect your location automatically</div>
+                </div>
+                
+                <div class="or-divider">
+                    <span>OR</span>
+                </div>
+                
+                <div class="location-option" data-location="manual">
+                    <div class="location-option-header">
+                        <div class="location-option-icon">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                            </svg>
+                        </div>
+                        <div class="location-option-title">Enter address manually</div>
+                    </div>
+                    <div class="location-option-description">Provide your full address details</div>
+                </div>
+                
+                <div id="manualAddressForm" class="mt-6 hidden">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                        <div class="input-group">
+                            <label for="streetAddress">Street Address</label>
+                            <input type="text" id="streetAddress" placeholder="123 Main St">
+                        </div>
+                        <div class="input-group">
+                            <label for="aptUnit">Apt/Unit (optional)</label>
+                            <input type="text" id="aptUnit" placeholder="Apt 4B">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="input-group">
+                            <label for="city">City</label>
+                            <input type="text" id="city" placeholder="City">
+                        </div>
+                        <div class="input-group">
+                            <label for="state">State</label>
+                            <input type="text" id="state" placeholder="State">
+                        </div>
+                        <div class="input-group">
+                            <label for="zipCode">ZIP Code</label>
+                            <input type="text" id="zipCode" placeholder="12345">
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="map-container mt-6">
+                    <div class="map-placeholder">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                        </svg>
+                        <p>Map will display after location is selected</p>
+                    </div>
+                </div>
+                
+                <div class="flex justify-end mt-8">
+                    <button class="btn-next bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="nextStep(1)">Next</button>
+                </div>
+            </div>
+            
+            <!-- Step 2: Energy Usage -->
+            <div id="step2" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">What's your average monthly energy usage?</h2>
+                <p class="text-sm text-gray-600 mb-6">This helps us estimate the size of solar system you'll need.</p>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-2">Average monthly electricity bill ($)</label>
+                    <div class="slider-container">
+                        <div class="slider-value" id="billValue">$150</div>
+                        <input type="range" min="50" max="500" value="150" class="slider" id="billSlider">
+                        <div class="slider-labels">
+                            <span>$50</span>
+                            <span>$500+</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-4">Or enter your monthly kWh usage if you know it</label>
+                    <div class="flex items-center">
+                        <input type="number" id="kwhInput" placeholder="e.g. 900" class="border border-gray-300 rounded-md px-4 py-2 w-40">
+                        <span class="ml-2 text-gray-600">kWh</span>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-4">Select your consumption profile</label>
+                    <div class="consumption-profile">
+                        <div class="profile-option" data-profile="low">
+                            <div class="profile-icon">🌙</div>
+                            <div class="profile-label">Evening Heavy</div>
+                            <div class="profile-description">Most energy used in evenings</div>
+                        </div>
+                        <div class="profile-option selected" data-profile="balanced">
+                            <div class="profile-icon">⚖️</div>
+                            <div class="profile-label">Balanced</div>
+                            <div class="profile-description">Consistent throughout day</div>
+                        </div>
+                        <div class="profile-option" data-profile="high">
+                            <div class="profile-icon">☀️</div>
+                            <div class="profile-label">Daytime Heavy</div>
+                            <div class="profile-description">Most energy used during day</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between mt-8">
+                    <button class="btn-prev bg-gray-100 text-gray-700 px-6 py-2 rounded-lg font-medium" onclick="prevStep(2)">Previous</button>
+                    <button class="btn-next bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="nextStep(2)">Next</button>
+                </div>
+            </div>
+            
+            <!-- Step 3: Monthly Usage -->
+            <div id="step3" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">Monthly Energy Usage Pattern</h2>
+                <p class="text-sm text-gray-600 mb-6">If you know your monthly usage, enter it below. Otherwise, we'll estimate based on your average.</p>
+                
+                <div class="mb-4">
+                    <div class="flex items-center justify-between">
+                        <label class="text-gray-700 font-medium">Do you know your monthly usage?</label>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="monthlyToggle">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                
+                <div id="monthlyInputs" class="monthly-input hidden animate-fade-in">
+                    <div class="input-group">
+                        <label>January (kWh)</label>
+                        <input type="number" class="month-input" data-month="0" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>February (kWh)</label>
+                        <input type="number" class="month-input" data-month="1" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>March (kWh)</label>
+                        <input type="number" class="month-input" data-month="2" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>April (kWh)</label>
+                        <input type="number" class="month-input" data-month="3" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>May (kWh)</label>
+                        <input type="number" class="month-input" data-month="4" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>June (kWh)</label>
+                        <input type="number" class="month-input" data-month="5" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>July (kWh)</label>
+                        <input type="number" class="month-input" data-month="6" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>August (kWh)</label>
+                        <input type="number" class="month-input" data-month="7" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>September (kWh)</label>
+                        <input type="number" class="month-input" data-month="8" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>October (kWh)</label>
+                        <input type="number" class="month-input" data-month="9" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>November (kWh)</label>
+                        <input type="number" class="month-input" data-month="10" placeholder="0">
+                    </div>
+                    <div class="input-group">
+                        <label>December (kWh)</label>
+                        <input type="number" class="month-input" data-month="11" placeholder="0">
+                    </div>
+                </div>
+                
+                <div id="monthlyChart" class="chart-container">
+                    <div class="chart-axis"></div>
+                    <div class="chart-inner">
+                        <div class="chart-bar" style="left: 0.5%; height: 60%;">
+                            <div class="chart-value">600</div>
+                            <div class="chart-label">Jan</div>
+                        </div>
+                        <div class="chart-bar" style="left: 8.5%; height: 50%;">
+                            <div class="chart-value">500</div>
+                            <div class="chart-label">Feb</div>
+                        </div>
+                        <div class="chart-bar" style="left: 16.5%; height: 45%;">
+                            <div class="chart-value">450</div>
+                            <div class="chart-label">Mar</div>
+                        </div>
+                        <div class="chart-bar" style="left: 24.5%; height: 40%;">
+                            <div class="chart-value">400</div>
+                            <div class="chart-label">Apr</div>
+                        </div>
+                        <div class="chart-bar" style="left: 32.5%; height: 45%;">
+                            <div class="chart-value">450</div>
+                            <div class="chart-label">May</div>
+                        </div>
+                        <div class="chart-bar" style="left: 40.5%; height: 70%;">
+                            <div class="chart-value">700</div>
+                            <div class="chart-label">Jun</div>
+                        </div>
+                        <div class="chart-bar" style="left: 48.5%; height: 80%;">
+                            <div class="chart-value">800</div>
+                            <div class="chart-label">Jul</div>
+                        </div>
+                        <div class="chart-bar" style="left: 56.5%; height: 75%;">
+                            <div class="chart-value">750</div>
+                            <div class="chart-label">Aug</div>
+                        </div>
+                        <div class="chart-bar" style="left: 64.5%; height: 60%;">
+                            <div class="chart-value">600</div>
+                            <div class="chart-label">Sep</div>
+                        </div>
+                        <div class="chart-bar" style="left: 72.5%; height: 50%;">
+                            <div class="chart-value">500</div>
+                            <div class="chart-label">Oct</div>
+                        </div>
+                        <div class="chart-bar" style="left: 80.5%; height: 55%;">
+                            <div class="chart-value">550</div>
+                            <div class="chart-label">Nov</div>
+                        </div>
+                        <div class="chart-bar" style="left: 88.5%; height: 65%;">
+                            <div class="chart-value">650</div>
+                            <div class="chart-label">Dec</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between mt-8">
+                    <button class="btn-prev bg-gray-100 text-gray-700 px-6 py-2 rounded-lg font-medium" onclick="prevStep(3)">Previous</button>
+                    <button class="btn-next bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="nextStep(3)">Next</button>
+                </div>
+            </div>
+            
+            <!-- Step 4: Property Details -->
+            <div id="step4" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">Property Details</h2>
+                <p class="text-sm text-gray-600 mb-6">Tell us about your property to help determine the best solar solution.</p>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-2">Property Type</label>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="property-type-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="propertyType" id="residential" value="residential" class="mr-3" checked>
+                            <label for="residential" class="cursor-pointer">
+                                <div class="font-medium">Residential</div>
+                                <div class="text-sm text-gray-500">Single-family home</div>
+                            </label>
+                        </div>
+                        <div class="property-type-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="propertyType" id="multi" value="multi" class="mr-3">
+                            <label for="multi" class="cursor-pointer">
+                                <div class="font-medium">Multi-family</div>
+                                <div class="text-sm text-gray-500">Apartment/condo</div>
+                            </label>
+                        </div>
+                        <div class="property-type-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="propertyType" id="commercial" value="commercial" class="mr-3">
+                            <label for="commercial" class="cursor-pointer">
+                                <div class="font-medium">Commercial</div>
+                                <div class="text-sm text-gray-500">Business property</div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-2">Approximate Home Size (sq ft)</label>
+                    <div class="slider-container">
+                        <div class="slider-value" id="sizeValue">2,000</div>
+                        <input type="range" min="500" max="5000" step="100" value="2000" class="slider" id="sizeSlider">
+                        <div class="slider-labels">
+                            <span>500</span>
+                            <span>5,000+</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-2">Shading Conditions</label>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="shading-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="shading" id="minimal" value="minimal" class="mr-3" checked>
+                            <label for="minimal" class="cursor-pointer">
+                                <div class="font-medium">Minimal Shade</div>
+                                <div class="text-sm text-gray-500">Full sun most of the day</div>
+                            </label>
+                        </div>
+                        <div class="shading-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="shading" id="partial" value="partial" class="mr-3">
+                            <label for="partial" class="cursor-pointer">
+                                <div class="font-medium">Partial Shade</div>
+                                <div class="text-sm text-gray-500">Some trees or buildings</div>
+                            </label>
+                        </div>
+                        <div class="shading-option flex items-center p-4 border border-gray-200 rounded-lg cursor-pointer hover:bg-blue-50 hover:border-blue-200">
+                            <input type="radio" name="shading" id="heavy" value="heavy" class="mr-3">
+                            <label for="heavy" class="cursor-pointer">
+                                <div class="font-medium">Heavy Shade</div>
+                                <div class="text-sm text-gray-500">Significant obstruction</div>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between mt-8">
+                    <button class="btn-prev bg-gray-100 text-gray-700 px-6 py-2 rounded-lg font-medium" onclick="prevStep(4)">Previous</button>
+                    <button class="btn-next bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="nextStep(4)">Next</button>
+                </div>
+            </div>
+            
+            <!-- Step 5: Energy Provider -->
+            <div id="step5" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">Select Your Energy Provider</h2>
+                <p class="text-sm text-gray-600 mb-6">This helps us calculate your potential savings based on your current electricity rates.</p>
+                
+                <div class="region-selector">
+                    <label class="block text-gray-700 font-medium mb-2">Select Your Region</label>
+                    <select id="regionSelect">
+                        <option value="west">West Coast</option>
+                        <option value="midwest">Midwest</option>
+                        <option value="northeast">Northeast</option>
+                        <option value="south">South</option>
+                    </select>
+                </div>
+                
+                <div class="space-y-4 mb-8">
+                    <!-- West Coast Providers -->
+                    <div id="west-providers">
+                        <div class="provider-card" data-provider="pacific-power">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-600" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Pacific Gas & Electric</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.24/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="socal-edison">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-yellow-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Southern California Edison</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.22/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="seattle-city">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-green-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Seattle City Light</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.12/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <!-- Custom Provider Option -->
+                        <div class="provider-card" data-provider="custom" id="customProviderOption">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-gray-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Don't see your provider?</div>
+                                <div class="provider-details">Enter your custom electricity rate</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Midwest Providers -->
+                    <div id="midwest-providers" class="hidden">
+                        <div class="provider-card" data-provider="xcel-energy">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-red-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Xcel Energy</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.13/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="ameren">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Ameren</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.11/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="consumers-energy">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-indigo-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Consumers Energy</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.14/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <!-- Custom Provider Option -->
+                        <div class="provider-card" data-provider="custom" id="customProviderOptionMidwest">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-gray-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Don't see your provider?</div>
+                                <div class="provider-details">Enter your custom electricity rate</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Northeast Providers -->
+                    <div id="northeast-providers" class="hidden">
+                        <div class="provider-card" data-provider="con-edison">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-green-600" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Con Edison</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.25/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="national-grid">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-700" viewBox="0 0 20 20" fill="currentColor">
+                                    <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">National Grid</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.23/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="eversource">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-purple-600" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Eversource</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.24/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <!-- Custom Provider Option -->
+                        <div class="provider-card" data-provider="custom" id="customProviderOptionNortheast">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-gray-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Don't see your provider?</div>
+                                <div class="provider-details">Enter your custom electricity rate</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- South Providers -->
+                    <div id="south-providers" class="hidden">
+                        <div class="provider-card" data-provider="duke-energy">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-blue-800" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Duke Energy</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.11/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="florida-power">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-orange-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14c.015-.34.208-.646.477-.859a4 4 0 10-4.954 0c.27.213.462.519.476.859h4.002z" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Florida Power & Light</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.12/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <div class="provider-card" data-provider="entergy">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-red-600" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M4 2a2 2 0 00-2 2v11a3 3 0 106 0V4a2 2 0 00-2-2H4zm1 14a1 1 0 100-2 1 1 0 000 2zm5-1.757l4.9-4.9a2 2 0 000-2.828L13.485 5.1a2 2 0 00-2.828 0L10 5.757v8.486zM16 18H9.071l6-6H16a2 2 0 012 2v2a2 2 0 01-2 2z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Entergy</div>
+                                <div class="provider-details">Average rate: <span class="provider-rate">$0.10/kWh</span></div>
+                            </div>
+                        </div>
+                        
+                        <!-- Custom Provider Option -->
+                        <div class="provider-card" data-provider="custom" id="customProviderOptionSouth">
+                            <div class="provider-logo">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-gray-500" viewBox="0 0 20 20" fill="currentColor">
+                                    <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
+                                </svg>
+                            </div>
+                            <div class="provider-info">
+                                <div class="provider-name">Don't see your provider?</div>
+                                <div class="provider-details">Enter your custom electricity rate</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Custom Rate Input (only shown when custom provider is selected) -->
+                <div id="customRateContainer" class="custom-rate-container">
+                    <label class="block text-gray-700 font-medium mb-2">Enter Your Electricity Rate ($/kWh)</label>
+                    <div class="flex items-center">
+                        <div class="input-prefix w-40">
+                            <input type="number" id="customRate" placeholder="0.00" step="0.01" min="0" max="1" class="custom-rate">
+                        </div>
+                        <span class="ml-2 text-sm text-gray-500">per kWh</span>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-2">This helps us accurately calculate your potential savings with solar energy.</p>
+                </div>
+                
+                <div class="flex justify-between mt-8">
+                    <button class="btn-prev bg-gray-100 text-gray-700 px-6 py-2 rounded-lg font-medium" onclick="prevStep(5)">Previous</button>
+                    <button class="btn-next bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="nextStep(5)">Next</button>
+                </div>
+            </div>
+            
+            <!-- Step 6: Roof Type and Building Stories -->
+            <div id="step6" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">Roof Type & Building Information</h2>
+                <p class="text-sm text-gray-600 mb-6">This information helps us determine the optimal solar panel layout for your property.</p>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-4">Select Your Roof Type</label>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div class="roof-option" data-roof="flat">
+                            <div class="roof-icon">
+                                <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                                    <rect x="10" y="30" width="80" height="10" fill="#3b82f6" />
+                                    <rect x="10" y="40" width="80" height="40" fill="#93c5fd" />
+                                </svg>
+                            </div>
+                            <div class="roof-name">Flat Roof</div>
+                            <div class="roof-description">Horizontal or nearly horizontal roof surface</div>
+                        </div>
+                        
+                        <div class="roof-option" data-roof="tilted">
+                            <div class="roof-icon">
+                                <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                                    <polygon points="10,60 50,20 90,60 80,60 50,30 20,60" fill="#3b82f6" />
+                                    <rect x="20" y="60" width="60" height="20" fill="#93c5fd" />
+                                </svg>
+                            </div>
+                            <div class="roof-name">Tilted Roof</div>
+                            <div class="roof-description">Angled roof with one or more slopes</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Roof Tilt Options (only shown when tilted roof is selected) -->
+                <div id="roofTiltSection" class="mb-8 hidden">
+                    <label class="block text-gray-700 font-medium mb-4">Roof Tilt Angle</label>
+                    
+                    <div class="tilt-options">
+                        <div class="tilt-option" data-tilt="low">
+                            <div class="tilt-value">Low</div>
+                            <div class="tilt-label">0-15°</div>
+                        </div>
+                        <div class="tilt-option" data-tilt="medium">
+                            <div class="tilt-value">Medium</div>
+                            <div class="tilt-label">15-30°</div>
+                        </div>
+                        <div class="tilt-option" data-tilt="steep">
+                            <div class="tilt-value">Steep</div>
+                            <div class="tilt-label">30-45°</div>
+                        </div>
+                        <div class="tilt-option" data-tilt="very-steep">
+                            <div class="tilt-value">Very Steep</div>
+                            <div class="tilt-label">45°+</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <label class="block text-gray-700 font-medium mb-4">Number of Stories</label>
+                    
+                    <div class="stories-selector">
+                        <div class="story-option" data-stories="1">
+                            <div class="story-number">1</div>
+                            <div class="story-label">Single Story</div>
+                        </div>
+                        <div class="story-option" data-stories="2">
+                            <div class="story-number">2</div>
+                            <div class="story-label">Two Stories</div>
+                        </div>
+                        <div class="story-option" data-stories="3">
+                            <div class="story-number">3</div>
+                            <div class="story-label">Three Stories</div>
+                        </div>
+                        <div class="story-option" data-stories="4+">
+                            <div class="story-number">4+</div>
+                            <div class="story-label">Four or More</div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between mt-8">
+                    <button class="btn-prev bg-gray-100 text-gray-700 px-6 py-2 rounded-lg font-medium" onclick="prevStep(6)">Previous</button>
+                    <button class="btn-submit bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="submitForm()">Submit</button>
+                </div>
+            </div>
+            
+            <!-- Success Message (shown after form submission) -->
+            <div id="success" class="step-card bg-white rounded-xl p-6 md:p-8 mb-6 hidden"></div>
+        </div>
+    </div>
+    
+    <script>
+        // Current step tracker
+        let currentStep = 1;
+        let currentProfile = 'balanced';
+        let selectedProvider = '';
+        let selectedRoofType = '';
+        let selectedRoofTilt = '';
+        let selectedStories = '';
+        let currentRegion = 'west';
+        let selectedLocation = '';
+        
+        // Navigation functions
+        function nextStep(step) {
+            // Hide current step
+            document.getElementById('step' + step).classList.add('hidden');
+            document.getElementById('step' + step).classList.remove('active');
+            
+            // Show next step
+            currentStep = step + 1;
+            document.getElementById('step' + currentStep).classList.remove('hidden');
+            document.getElementById('step' + currentStep).classList.add('active');
+            
+            // Update progress indicators
+            updateProgress();
+        }
+        
+        function prevStep(step) {
+            // Hide current step
+            document.getElementById('step' + step).classList.add('hidden');
+            document.getElementById('step' + step).classList.remove('active');
+            
+            // Show previous step
+            currentStep = step - 1;
+            document.getElementById('step' + currentStep).classList.remove('hidden');
+            document.getElementById('step' + currentStep).classList.add('active');
+            
+            // Update progress indicators
+            updateProgress();
+        }
+        
+        function updateProgress() {
+            // Update step indicators
+            const indicators = document.querySelectorAll('.step-indicator');
+            const progressBars = document.querySelectorAll('.progress-bar-fill');
+            
+            indicators.forEach((indicator, index) => {
+                if (index < currentStep) {
+                    indicator.classList.add('completed');
+                    indicator.classList.remove('active');
+                } else if (index === currentStep - 1) {
+                    indicator.classList.add('active');
+                    indicator.classList.remove('completed');
+                } else {
+                    indicator.classList.remove('active', 'completed');
+                    indicator.classList.add('bg-gray-300');
+                }
+            });
+            
+            // Update progress bars
+            progressBars.forEach((bar, index) => {
+                if (index < currentStep - 1) {
+                    bar.style.width = '100%';
+                } else {
+                    bar.style.width = '0%';
+                }
+            });
+        }
+        
+        function submitForm() {
+            // In a real application, this would submit the form data
+            // For this demo, we'll just show a success message
+            document.getElementById('step' + currentStep).classList.add('hidden');
+            document.getElementById('step' + currentStep).classList.remove('active');
+            
+            document.getElementById('success').classList.remove('hidden');
+            document.getElementById('success').classList.add('active');
+            document.getElementById('success').innerHTML = `
+                <div class="text-center py-8">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-green-500 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                    </svg>
+                    <h2 class="text-2xl font-bold text-gray-800 mb-2">Thank You!</h2>
+                    <p class="text-gray-600 mb-6">Your solar estimation request has been submitted successfully.</p>
+                    <p class="text-gray-600">We'll analyze your data and send you a detailed report on your potential solar savings.</p>
+                    <button class="mt-8 bg-blue-500 hover:bg-blue-600 text-white px-6 py-2 rounded-lg font-medium" onclick="window.location.reload()">Start Over</button>
+                </div>
+            `;
+        }
+        
+        // Initialize the page
+        document.addEventListener('DOMContentLoaded', function() {
+            updateProgress();
+            
+            // Bill slider
+            const billSlider = document.getElementById('billSlider');
+            const billValue = document.getElementById('billValue');
+            
+            if (billSlider && billValue) {
+                billSlider.addEventListener('input', function() {
+                    billValue.textContent = '$' + this.value;
+                    
+                    // Position the value indicator
+                    const percent = (this.value - this.min) / (this.max - this.min);
+                    const thumbOffset = percent * (this.offsetWidth - 24); // 24px is thumb width
+                    billValue.style.left = (thumbOffset + 12) + 'px'; // 12px is half thumb width
+                });
+            }
+            
+            // Size slider
+            const sizeSlider = document.getElementById('sizeSlider');
+            const sizeValue = document.getElementById('sizeValue');
+            
+            if (sizeSlider && sizeValue) {
+                sizeSlider.addEventListener('input', function() {
+                    sizeValue.textContent = this.value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+                    
+                    // Position the value indicator
+                    const percent = (this.value - this.min) / (this.max - this.min);
+                    const thumbOffset = percent * (this.offsetWidth - 24); // 24px is thumb width
+                    sizeValue.style.left = (thumbOffset + 12) + 'px'; // 12px is half thumb width
+                });
+            }
+            
+            // Consumption profile selection
+            const profileOptions = document.querySelectorAll('.profile-option');
+            profileOptions.forEach(option => {
+                option.addEventListener('click', function() {
+                    profileOptions.forEach(opt => opt.classList.remove('selected'));
+                    this.classList.add('selected');
+                    currentProfile = this.dataset.profile;
+                });
+            });
+            
+            // Monthly usage toggle
+            const monthlyToggle = document.getElementById('monthlyToggle');
+            const monthlyInputs = document.getElementById('monthlyInputs');
+            const monthlyChart = document.getElementById('monthlyChart');
+            
+            if (monthlyToggle && monthlyInputs && monthlyChart) {
+                monthlyToggle.addEventListener('change', function() {
+                    if (this.checked) {
+                        monthlyInputs.classList.remove('hidden');
+                        monthlyChart.classList.add('hidden');
+                    } else {
+                        monthlyInputs.classList.add('hidden');
+                        monthlyChart.classList.remove('hidden');
+                    }
+                });
+            }
+            
+            // Monthly input updates chart
+            const monthInputs = document.querySelectorAll('.month-input');
+            const chartBars = document.querySelectorAll('.chart-bar');
+            
+            monthInputs.forEach(input => {
+                input.addEventListener('input', function() {
+                    const month = parseInt(this.dataset.month);
+                    const value = this.value || 0;
+                    
+                    // Update chart bar
+                    if (chartBars[month]) {
+                        const height = Math.min(Math.max(value / 10, 10), 100); // Scale value between 10% and 100%
+                        chartBars[month].style.height = height + '%';
+                        chartBars[month].querySelector('.chart-value').textContent = value;
+                    }
+                });
+            });
+            
+            // Region selection
+            const regionSelect = document.getElementById('regionSelect');
+            if (regionSelect) {
+                regionSelect.addEventListener('change', function() {
+                    const selectedRegion = this.value;
+                    
+                    // Hide all provider groups
+                    document.getElementById('west-providers').classList.add('hidden');
+                    document.getElementById('midwest-providers').classList.add('hidden');
+                    document.getElementById('northeast-providers').classList.add('hidden');
+                    document.getElementById('south-providers').classList.add('hidden');
+                    
+                    // Show selected region providers
+                    document.getElementById(selectedRegion + '-providers').classList.remove('hidden');
+                    
+                    // Update current region
+                    currentRegion = selectedRegion;
+                    
+                    // Reset provider selection
+                    selectedProvider = '';
+                    const providerCards = document.querySelectorAll('.provider-card');
+                    providerCards.forEach(card => card.classList.remove('selected'));
+                    
+                    // Hide custom rate container
+                    document.getElementById('customRateContainer').classList.remove('visible');
+                });
+            }
+            
+            // Provider selection
+            const providerCards = document.querySelectorAll('.provider-card');
+            providerCards.forEach(card => {
+                card.addEventListener('click', function() {
+                    providerCards.forEach(c => c.classList.remove('selected'));
+                    this.classList.add('selected');
+                    selectedProvider = this.dataset.provider;
+                    
+                    // Show/hide custom rate input based on selection
+                    const customRateContainer = document.getElementById('customRateContainer');
+                    if (selectedProvider === 'custom') {
+                        customRateContainer.classList.add('visible');
+                        // Focus on the input field
+                        setTimeout(() => {
+                            document.getElementById('customRate').focus();
+                        }, 100);
+                    } else {
+                        customRateContainer.classList.remove('visible');
+                    }
+                });
+            });
+            
+            // Roof type selection
+            const roofOptions = document.querySelectorAll('.roof-option');
+            roofOptions.forEach(option => {
+                option.addEventListener('click', function() {
+                    roofOptions.forEach(opt => opt.classList.remove('selected'));
+                    this.classList.add('selected');
+                    selectedRoofType = this.dataset.roof;
+                    
+                    // Show/hide roof tilt section based on roof type
+                    const roofTiltSection = document.getElementById('roofTiltSection');
+                    if (selectedRoofType === 'tilted') {
+                        roofTiltSection.classList.remove('hidden');
+                    } else {
+                        roofTiltSection.classList.add('hidden');
+                    }
+                });
+            });
+            
+            // Roof tilt selection
+            const tiltOptions = document.querySelectorAll('.tilt-option');
+            tiltOptions.forEach(option => {
+                option.addEventListener('click', function() {
+                    tiltOptions.forEach(opt => opt.classList.remove('selected'));
+                    this.classList.add('selected');
+                    selectedRoofTilt = this.dataset.tilt;
+                });
+            });
+            
+            // Stories selection
+            const storyOptions = document.querySelectorAll('.story-option');
+            storyOptions.forEach(option => {
+                option.addEventListener('click', function() {
+                    storyOptions.forEach(opt => opt.classList.remove('selected'));
+                    this.classList.add('selected');
+                    selectedStories = this.dataset.stories;
+                });
+            });
+            
+            // Location options
+            const locationOptions = document.querySelectorAll('.location-option');
+            locationOptions.forEach(option => {
+                option.addEventListener('click', function() {
+                    locationOptions.forEach(opt => opt.classList.remove('selected'));
+                    this.classList.add('selected');
+                    selectedLocation = this.dataset.location;
+                    
+                    // Show/hide manual address form
+                    const manualAddressForm = document.getElementById('manualAddressForm');
+                    if (selectedLocation === 'manual') {
+                        manualAddressForm.classList.remove('hidden');
+                        // Update map placeholder
+                        document.querySelector('.map-placeholder').innerHTML = `
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                            </svg>
+                            <p>Enter your address to see the map</p>
+                        `;
+                    } else {
+                        manualAddressForm.classList.add('hidden');
+                        // Update map placeholder for current location
+                        document.querySelector('.map-placeholder').innerHTML = `
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                            <p>Detecting your current location...</p>
+                        `;
+                        
+                        // Simulate location detection
+                        setTimeout(() => {
+                            document.querySelector('.map-placeholder').innerHTML = `
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-12 w-12 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                                </svg>
+                                <p class="text-green-600 font-medium">Location detected successfully!</p>
+                            `;
+                        }, 1500);
+                    }
+                });
+            });
+            
+            // Address search input
+            const addressSearch = document.getElementById('addressSearch');
+            if (addressSearch) {
+                addressSearch.addEventListener('input', function() {
+                    if (this.value.length > 5) {
+                        // Show a dropdown with suggestions (simulated)
+                        const suggestions = [
+                            '123 Main St, Anytown, CA 12345',
+                            '456 Oak Ave, Somewhere, CA 12345',
+                            '789 Pine Rd, Nowhere, CA 12345'
+                        ];
+                        
+                        // In a real app, you would create a dropdown with these suggestions
+                        console.log('Suggestions:', suggestions);
+                    }
+                });
+            }
+            
+            // Property type radio buttons
+            const propertyTypeRadios = document.querySelectorAll('input[name="propertyType"]');
+            propertyTypeRadios.forEach(radio => {
+                radio.addEventListener('change', function() {
+                    document.querySelectorAll('.property-type-option').forEach(option => {
+                        option.classList.remove('bg-blue-50', 'border-blue-200');
+                    });
+                    
+                    if (this.checked) {
+                        this.closest('.property-type-option').classList.add('bg-blue-50', 'border-blue-200');
+                    }
+                });
+            });
+            
+            // Shading condition radio buttons
+            const shadingRadios = document.querySelectorAll('input[name="shading"]');
+            shadingRadios.forEach(radio => {
+                radio.addEventListener('change', function() {
+                    document.querySelectorAll('.shading-option').forEach(option => {
+                        option.classList.remove('bg-blue-50', 'border-blue-200');
+                    });
+                    
+                    if (this.checked) {
+                        this.closest('.shading-option').classList.add('bg-blue-50', 'border-blue-200');
+                    }
+                });
+            });
+            
+            // Set default selections
+            if (document.querySelector('.profile-option[data-profile="balanced"]')) {
+                document.querySelector('.profile-option[data-profile="balanced"]').classList.add('selected');
+            }
+            
+            if (document.querySelector('.location-option[data-location="current"]')) {
+                document.querySelector('.location-option[data-location="current"]').click();
+            }
+            
+            const westProviders = document.querySelectorAll('#west-providers .provider-card');
+            if (westProviders.length > 0) {
+                westProviders[0].click();
+            }
+            
+            if (roofOptions.length > 0) {
+                roofOptions[0].click();
+            }
+            
+            if (tiltOptions.length > 0) {
+                tiltOptions[0].click();
+            }
+            
+            if (storyOptions.length > 0) {
+                storyOptions[0].click();
+            }
+            
+            // Set initial property type and shading options
+            if (document.getElementById('residential')) {
+                document.getElementById('residential').closest('.property-type-option').classList.add('bg-blue-50', 'border-blue-200');
+            }
+            
+            if (document.getElementById('minimal')) {
+                document.getElementById('minimal').closest('.shading-option').classList.add('bg-blue-50', 'border-blue-200');
+            }
+        });
+    </script>
+<script>(function(){function c(){var b=a.contentDocument||a.contentWindow.document;if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'9608b61e2706e159',t:'MTc1Mjc0NDUyOS4wMDAwMDA='};var a=document.createElement('script');a.nonce='';a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>

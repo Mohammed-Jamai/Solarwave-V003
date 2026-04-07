@@ -11,8 +11,8 @@ import torch
 from segment_anything import sam_model_registry, SamPredictor
 from shapely.geometry import Polygon, MultiPolygon
 from shapely.ops import unary_union
-from .facade_filter import FacadeFilter, apply_facade_filter_to_sam_mask
-from .simple_facade_filter import simple_facade_filter
+from facade_filter import FacadeFilter, apply_facade_filter_to_sam_mask
+from simple_facade_filter import simple_facade_filter
 import math
 import time
 
@@ -64,7 +64,7 @@ def parse_label_prompts(label_str: Optional[str], n_points: int) -> Optional[np.
     except Exception:
         return None
 
-SAM_CHECKPOINT = "sam_vit_h_4b8939.pth"
+SAM_CHECKPOINT = "../sam_vit_h_4b8939.pth"
 SAM_TYPE = "vit_h"
 device = "cuda" if torch.cuda.is_available() else "cpu"
 print(f"🚀 SAM Model device: {device}")  # Show device info for debugging
@@ -75,7 +75,7 @@ predictor = SamPredictor(sam)
 # ────────────────────────────────────────────────────────────
 # PREPROCESSING
 # ────────────────────────────────────────────────────────────
-def preprocess_image(img: np.ndarray, max_size: int = 400) -> np.ndarray:  # Reduced for speed
+def preprocess_image(img: np.ndarray, max_size: int = 1024) -> np.ndarray:  # Full resolution (1024px max)
     # Resize to smaller size for faster processing
     h, w = img.shape[:2]
     scale = min(max_size / max(h, w), 1.0)
@@ -251,17 +251,36 @@ def extract_obstacles(masks: np.ndarray, roof_mask: np.ndarray, roof_area: float
         if np.array_equal(mask, roof_mask):
             continue
         # Overlap with roof
-        overlap = np.logical_and(mask, roof_mask).sum() / np.sum(mask)
-        if overlap < 0.6:
-            continue
-        # Area ratio
+        overlap = np.logical_and(mask, roof_mask).sum() / (np.sum(mask) + 1e-6)
         area = np.sum(mask)
-        area_ratio = area / roof_area
-        if area_ratio < 0.002 or area_ratio > 0.3:
+        area_ratio = area / (roof_area + 1e-6)
+        # Debug logging for mask filtering
+        logger.info(f"Obstacle mask {i}: overlap={overlap:.3f}, area_ratio={area_ratio:.3f}")
+        # Check if mask is nearly identical to roof mask (more lenient)
+        roof_overlap = np.logical_and(mask, roof_mask).sum() / (np.sum(roof_mask) + 1e-6)
+        if roof_overlap > 0.85:  # More lenient than 0.95
+            logger.info(f"Mask {i} rejected: too similar to roof mask (roof_overlap={roof_overlap:.3f})")
             continue
+        # More lenient thresholds to catch real obstacles
+        if overlap < 0.3:  # 30% overlap required
+            logger.info(f"Mask {i} rejected: overlap too low ({overlap:.3f})")
+            continue
+        if area_ratio < 0.0005:  # Very small threshold for tiny obstacles
+            logger.info(f"Mask {i} rejected: area_ratio too small ({area_ratio:.4f})")
+            continue
+        if area_ratio > 0.5:  # Allow larger obstacles up to 50% of roof
+            logger.info(f"Mask {i} rejected: area_ratio too large ({area_ratio:.4f})")
+            continue
+        # Optionally save mask for debugging
+        try:
+            import cv2
+            cv2.imwrite(f"debug_obstacle_mask_{i}.png", (mask * 255).astype('uint8'))
+        except Exception as e:
+            logger.info(f"Could not save debug mask {i}: {e}")
         # Extract polygon
         poly = extract_roof_polygon(mask)
         if not poly:
+            logger.info(f"Mask {i} rejected: no valid polygon")
             continue
         obs_type = classify_obstacle(area_ratio)
         obstacles.append({
@@ -410,25 +429,134 @@ def calculate_building_azimuth_from_mask(mask: np.ndarray, image_orientation_deg
         }
 
 # ────────────────────────────────────────────────────────────
-# USABLE AREA COMPUTATION
+# PER-POINT OBSTACLE DETECTION
 # ────────────────────────────────────────────────────────────
-def subtract_obstacles_mask_level(roof_mask: np.ndarray, obstacles: List[Dict], img_shape: tuple) -> List[List[int]]:
-    # Create a mask for all obstacles
+def detect_obstacles_per_point(
+    predictor,
+    obs_pts: np.ndarray,
+    obs_labels: np.ndarray,
+    roof_mask: np.ndarray,
+    roof_area: float,
+    img_shape: tuple,
+    obstacle_debug: Optional[List] = None,
+) -> List[Dict]:
+    """Run one SAM call per obstacle point, clip masks to the roof,
+    and pick the best mask using SAM's confidence scores."""
+    obstacles: List[Dict] = []
+    if obstacle_debug is None:
+        obstacle_debug = []
+
+    existing_obs_mask = np.zeros(img_shape[:2], dtype=np.uint8)
+
+    for pt_idx in range(len(obs_pts)):
+        single_pt = obs_pts[pt_idx : pt_idx + 1]
+        single_label = obs_labels[pt_idx : pt_idx + 1]
+
+        masks_3, scores_3, _ = predictor.predict(
+            point_coords=single_pt,
+            point_labels=single_label,
+            multimask_output=True,
+        )
+        masks_3 = np.array(masks_3)
+
+        sorted_indices = np.argsort(scores_3)[::-1]
+        added = False
+
+        for rank, mask_idx in enumerate(sorted_indices):
+            mask = masks_3[mask_idx]
+            mask = mask & (roof_mask > 0)
+
+            area = int(np.sum(mask))
+            if area == 0:
+                continue
+
+            area_ratio = area / roof_area if roof_area > 0 else 0
+
+            roof_overlap = np.logical_and(mask, roof_mask).sum() / (np.sum(roof_mask) + 1e-6)
+            if roof_overlap > 0.85:
+                obstacle_debug.append({
+                    "point_index": pt_idx, "mask_rank": rank,
+                    "reason": f"too similar to roof mask (roof_overlap={roof_overlap:.3f})",
+                })
+                continue
+
+            if area_ratio > 0.5:
+                obstacle_debug.append({
+                    "point_index": pt_idx, "mask_rank": rank,
+                    "reason": f"area_ratio too large ({area_ratio:.4f})",
+                })
+                continue
+            if area_ratio < 0.0005:
+                obstacle_debug.append({
+                    "point_index": pt_idx, "mask_rank": rank,
+                    "reason": f"area_ratio too small ({area_ratio:.4f})",
+                })
+                continue
+
+            if np.sum(existing_obs_mask) > 0:
+                dup_overlap = np.logical_and(mask, existing_obs_mask).sum() / (area + 1e-6)
+                if dup_overlap > 0.5:
+                    obstacle_debug.append({
+                        "point_index": pt_idx, "mask_rank": rank,
+                        "reason": f"duplicate with existing obstacle (overlap={dup_overlap:.3f})",
+                    })
+                    continue
+
+            poly = extract_roof_polygon(mask)
+            if not post_filter_polygon(poly, img_shape, aspect_thresh=0.001, border_margin=0):
+                obstacle_debug.append({
+                    "point_index": pt_idx, "mask_rank": rank,
+                    "reason": "polygon post-filter failed",
+                })
+                continue
+
+            obs_type = classify_obstacle(area_ratio)
+            obstacles.append({
+                "polygon": poly,
+                "type": obs_type,
+                "area_ratio": float(area_ratio),
+            })
+            existing_obs_mask = existing_obs_mask | mask.astype(np.uint8)
+            obstacle_debug.append({
+                "point_index": pt_idx, "mask_rank": rank,
+                "reason": "added as obstacle",
+                "score": float(scores_3[mask_idx]),
+                "area_ratio": area_ratio,
+            })
+            added = True
+            break
+
+        if not added:
+            obstacle_debug.append({
+                "point_index": pt_idx,
+                "reason": "no qualifying mask found for this point",
+            })
+
+    logger.info(f"Per-point obstacle detection: {len(obs_pts)} points -> {len(obstacles)} obstacles")
+    return obstacles
+
+
+# ────────────────────────────────────────────────────────────
+# USABLE AREA COMPUTATION (multi-polygon)
+# ────────────────────────────────────────────────────────────
+def subtract_obstacles_mask_level(roof_mask: np.ndarray, obstacles: List[Dict], img_shape: tuple) -> List[List[List[int]]]:
     obs_mask = np.zeros(img_shape[:2], dtype=np.uint8)
     for obs in obstacles:
         poly = np.array(obs['polygon'], dtype=np.int32)
         cv2.fillPoly(obs_mask, [poly], 1)
-    # Subtract obstacles from roof
     usable_mask = ((roof_mask > 0) & (obs_mask == 0)).astype(np.uint8)
-    # Extract polygon from usable mask
     contours, _ = cv2.findContours(usable_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
         return []
-    cnt = max(contours, key=cv2.contourArea)
-    peri = cv2.arcLength(cnt, True)
-    epsilon = 0.01 * peri
-    poly = cv2.approxPolyDP(cnt, epsilon, True)
-    return poly.reshape(-1, 2).tolist()
+    min_area = 100
+    all_polys = []
+    for cnt in sorted(contours, key=cv2.contourArea, reverse=True):
+        if cv2.contourArea(cnt) < min_area:
+            continue
+        peri = cv2.arcLength(cnt, True)
+        poly = cv2.approxPolyDP(cnt, 0.01 * peri, True)
+        all_polys.append(poly.reshape(-1, 2).tolist())
+    return all_polys
 
 # ────────────────────────────────────────────────────────────
 # VISUALIZATION
@@ -437,14 +565,14 @@ def visualize_results(
     img: np.ndarray,
     roof_poly: List[List[int]],
     obstacles: List[Dict],
-    usable_poly: List[List[int]],
+    usable_polys: List[List[List[int]]],
     alpha: float = 0.4
 ) -> np.ndarray:
     overlay = img.copy()
-    # Draw usable area (blue)
-    if usable_poly and len(usable_poly) >= 3:
-        cv2.fillPoly(overlay, [np.array(usable_poly, dtype=np.int32)], (255, 0, 0))
-        cv2.polylines(overlay, [np.array(usable_poly, dtype=np.int32)], True, (0, 0, 0), 2)
+    for poly in usable_polys:
+        if poly and len(poly) >= 3:
+            cv2.fillPoly(overlay, [np.array(poly, dtype=np.int32)], (255, 0, 0))
+            cv2.polylines(overlay, [np.array(poly, dtype=np.int32)], True, (0, 0, 0), 2)
     # Draw obstacles (red, with alpha blending)
     for obs in obstacles:
         poly = np.array(obs['polygon'], dtype=np.int32)
@@ -564,6 +692,14 @@ async def process_image(
             multimask_output=True
         )
         masks = np.array(masks)
+        
+        # Debug: Save all SAM masks for inspection
+        for debug_i, debug_mask in enumerate(masks):
+            try:
+                cv2.imwrite(f"debug_sam_mask_{debug_i}.png", (debug_mask * 255).astype('uint8'))
+                logger.info(f"Saved debug_sam_mask_{debug_i}.png (area: {np.sum(debug_mask)} pixels)")
+            except Exception as e:
+                logger.info(f"Could not save debug SAM mask {debug_i}: {e}")
 
         # Roof mask selection (manual mask or automatic, manual polygon only if explicitly provided)
         roof_debug_scores = []
@@ -642,33 +778,11 @@ async def process_image(
                     if obs_labels is None:
                         obs_labels = np.ones(len(obs_pts), dtype=int)
                     predictor.set_image(img_proc)
-                    obs_masks, obs_scores, _ = predictor.predict(
-                        point_coords=obs_pts,
-                        point_labels=obs_labels,
-                        multimask_output=True
+                    obstacles = detect_obstacles_per_point(
+                        predictor, obs_pts, obs_labels,
+                        roof_mask, roof_area, img_proc.shape,
+                        obstacle_debug,
                     )
-                    obs_masks = np.array(obs_masks)
-                    for i, mask in enumerate(obs_masks):
-                        overlap = np.logical_and(mask, roof_mask).sum() / (np.sum(mask) + 1e-6)
-                        area = np.sum(mask)
-                        area_ratio = area / roof_area if roof_area > 0 else 0
-                        poly = extract_roof_polygon(mask)
-                        if overlap < 0.3:
-                            obstacle_debug.append({"mask_index": i, "reason": f"overlap too low ({overlap:.3f}) (user prompt)"})
-                            continue
-                        if area_ratio > 1.5:  # Increased threshold for user prompts
-                            obstacle_debug.append({"mask_index": i, "reason": f"area_ratio too large ({area_ratio:.4f}) (user prompt)"})
-                            continue
-                        if not post_filter_polygon(poly, img_proc.shape, aspect_thresh=0.01, border_margin=0):
-                            obstacle_debug.append({"mask_index": i, "reason": "polygon post-filter failed (user prompt)"})
-                            continue
-                        obs_type = classify_obstacle(area_ratio)
-                        obstacles.append({
-                            "polygon": poly,
-                            "type": obs_type,
-                            "area_ratio": float(area_ratio)
-                        })
-                        obstacle_debug.append({"mask_index": i, "reason": "added as obstacle (user prompt)", "overlap": overlap, "area_ratio": area_ratio})
                 else:
                     obstacle_debug.append({"reason": "Invalid obstacle_point_prompt, ignored"})
             else:
@@ -681,13 +795,27 @@ async def process_image(
                     area = np.sum(mask)
                     area_ratio = area / roof_area if roof_area > 0 else 0
                     poly = extract_roof_polygon(mask)
-                    if overlap < 0.3:
+                    
+                    # Debug logging for automatic obstacles
+                    logger.info(f"Auto obstacle mask {i}: overlap={overlap:.3f}, area_ratio={area_ratio:.3f}")
+                    
+                    # Check if mask is nearly identical to roof mask (more lenient)
+                    roof_overlap = np.logical_and(mask, roof_mask).sum() / (np.sum(roof_mask) + 1e-6)
+                    if roof_overlap > 0.85:  # More lenient than 0.95
+                        obstacle_debug.append({"mask_index": i, "reason": f"too similar to roof mask (roof_overlap={roof_overlap:.3f})"})
+                        continue
+                    
+                    # More lenient thresholds for automatic detection
+                    if overlap < 0.3:  # 30% overlap required
                         obstacle_debug.append({"mask_index": i, "reason": f"overlap too low ({overlap:.3f})"})
                         continue
-                    if area_ratio > 0.5:
+                    if area_ratio > 0.5:  # Allow larger obstacles up to 50% of roof
                         obstacle_debug.append({"mask_index": i, "reason": f"area_ratio too large ({area_ratio:.4f})"})
                         continue
-                    if not post_filter_polygon(poly, img_proc.shape, aspect_thresh=0.01, border_margin=0):
+                    if area_ratio < 0.0005:  # Very small threshold for tiny obstacles
+                        obstacle_debug.append({"mask_index": i, "reason": f"area_ratio too small ({area_ratio:.4f})"})
+                        continue
+                    if not post_filter_polygon(poly, img_proc.shape, aspect_thresh=0.001, border_margin=0):  # More lenient aspect ratio
                         obstacle_debug.append({"mask_index": i, "reason": "polygon post-filter failed"})
                         continue
                     obs_type = classify_obstacle(area_ratio)
@@ -697,15 +825,14 @@ async def process_image(
                         "area_ratio": float(area_ratio)
                     })
                     obstacle_debug.append({"mask_index": i, "reason": "added as obstacle", "overlap": overlap, "area_ratio": area_ratio})
-        # Usable area (mask-level subtraction)
-        usable_poly = subtract_obstacles_mask_level(roof_mask, obstacles, img_proc.shape)
+        usable_polys = subtract_obstacles_mask_level(roof_mask, obstacles, img_proc.shape)
         usable_area = 0
         usable_area_m2 = None
-        if usable_poly and len(usable_poly) >= 3:
-            usable_shape = Polygon(usable_poly)
-            usable_area = float(usable_shape.area)
-            if meters_per_pixel:
-                usable_area_m2 = usable_area * (meters_per_pixel ** 2)
+        for poly in usable_polys:
+            if poly and len(poly) >= 3:
+                usable_area += float(Polygon(poly).area)
+        if usable_area > 0 and meters_per_pixel:
+            usable_area_m2 = usable_area * (meters_per_pixel ** 2)
         # Calculate building azimuth angle from mask_0 (more accurate than polygon)
         azimuth_info = calculate_building_azimuth_from_mask(masks[roof_idx] if roof_idx is not None else roof_mask, image_orientation_deg=180.0)
         
@@ -720,14 +847,14 @@ async def process_image(
         panel_grid_visualization = None
         grid_timing = {}
         
-        if usable_poly and len(usable_poly) >= 3 and azimuth_info.get('azimuth_angle') is not None:
+        if usable_polys and azimuth_info.get('azimuth_angle') is not None:
             logger.info(f"Starting panel grid calculation with scale: {meters_per_pixel} m/px")
             grid_start_time = time.time()
             
-            # Create usable area mask for grid calculation
             usable_mask = np.zeros(img_proc.shape[:2], dtype=np.uint8)
-            usable_array = np.array(usable_poly, dtype=np.int32)
-            cv2.fillPoly(usable_mask, [usable_array], 1)
+            for poly in usable_polys:
+                if poly and len(poly) >= 3:
+                    cv2.fillPoly(usable_mask, [np.array(poly, dtype=np.int32)], 1)
             
             # Create obstacles mask for panel avoidance
             obstacles_mask = np.zeros(img_proc.shape[:2], dtype=np.uint8)
@@ -780,7 +907,7 @@ async def process_image(
             # Create grid visualization
             vis_start = time.time()
             panel_grid_visualization = create_panel_grid_visualization(
-                img_proc.copy(), best_grid, usable_poly, show_grid_lines=False  # Disable grid lines for speed
+                img_proc.copy(), best_grid, usable_polys, show_grid_lines=False
             )
             vis_time = time.time() - vis_start
             grid_timing["visualization_seconds"] = round(vis_time, 3)
@@ -790,7 +917,7 @@ async def process_image(
         roof_mask_image = encode_mask_to_base64(roof_mask)
         
         # Visualization
-        vis_img = visualize_results(img_proc.copy(), roof_poly, obstacles, usable_poly)
+        vis_img = visualize_results(img_proc.copy(), roof_poly, obstacles, usable_polys)
         encoded_image = encode_image_to_base64(vis_img)
         
         # Panel grid visualization (separate image)
@@ -803,9 +930,9 @@ async def process_image(
         response = {
             "roof_polygon": roof_poly,
             "obstacles": obstacles,
-            "usable_polygon": usable_poly,
+            "usable_polygon": usable_polys,
             "overlay_image": encoded_image,
-            "roof_mask_image": roof_mask_image,  # NEW: Roof mask before obstacle processing
+            "roof_mask_image": roof_mask_image,
             "usable_area": usable_area,
             "sam_masks": sam_masks,
             "roof_mask_index": roof_idx if roof_idx is not None else None,
@@ -820,7 +947,9 @@ async def process_image(
             "panel_grid_image": panel_grid_image,  # NEW: Panel grid visualization
             "warning": warning.strip() if warning else None,
             "obstacle_debug": obstacle_debug,
-            "roof_mask_scores": roof_debug_scores
+            "roof_mask_scores": roof_debug_scores,
+            "obstacle_detection_mode": "per_point_sam",
+            "usable_area_polygon_count": len(usable_polys),
         }
         return response
     except Exception as e:
@@ -918,6 +1047,471 @@ async def analyze_facades(
         
     except Exception as e:
         logger.error(f"Error in facade analysis: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ────────────────────────────────────────────────────────────
+# USABLE AREA DETECTION ENDPOINT (Phase 1-7)
+# ─────────────────────────────────────────────
+# 
+
+
+
+@app.post("/usable_area_detection")
+async def usable_area_detection(
+    image: UploadFile = File(..., description="Input image (satellite view, 200x200 or larger)"),
+    region_coordinates: Optional[str] = Form(
+        None, description="JSON list of [x, y] points for region/corners (optional)"
+    ),
+    mask_index: Optional[int] = Form(
+        None, description="Manual mask index to use as roof (optional)"
+    ),
+    meters_per_pixel: Optional[float] = Form(
+        None, description="Image scale: meters per pixel (optional, for area in m²)"
+    ),
+    relaxed_filtering: Optional[bool] = Form(
+        False, description="Use relaxed geometric filtering for edge cases (optional)"
+    ),
+    manual_roof_polygon: Optional[str] = Form(
+        None, description="JSON list of [x, y] for manual roof polygon (future use)"
+    ),
+    disable_preprocessing: Optional[bool] = Form(
+        False, description="Disable all image preprocessing before SAM (for debugging)"
+    ),
+    roof_point_prompt: Optional[str] = Form(
+        None, description="JSON list of [x, y] points for roof point prompts (optional)"
+    ),
+    roof_point_label: Optional[str] = Form(
+        None, description="JSON list of 0/1 labels for roof point prompts (optional, default 1)"
+    ),
+    obstacle_point_prompt: Optional[str] = Form(
+        None, description="JSON list of [x, y] points for obstacle point prompts (optional)"
+    ),
+    obstacle_point_label: Optional[str] = Form(
+        None, description="JSON list of 0/1 labels for obstacle point prompts (optional, default 1)"
+    ),
+    roof_type: Optional[str] = Form(
+        "flat", description="Roof type: 'flat' or 'tilted'. Facade filtering is skipped for tilted roofs"
+    )
+):
+    """
+    Phase 1-7: Detect usable roof area from satellite imagery.
+    Returns roof polygon, obstacles, and usable area for solar panel placement.
+    """
+    try:
+        # Phase 1: Image Preprocessing
+        contents = await image.read()
+        nparr = np.frombuffer(contents, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if img is None:
+            raise HTTPException(status_code=400, detail="Invalid image file")
+        
+        if disable_preprocessing:
+            img_proc = img.copy()
+        else:
+            img_proc = preprocess_image(img)
+
+        # Validate parameters
+        warning = None
+        if meters_per_pixel is not None and meters_per_pixel <= 0:
+            raise HTTPException(status_code=422, detail="meters_per_pixel must be positive")
+        if mask_index is not None and mask_index < 0:
+            raise HTTPException(status_code=422, detail="mask_index must be non-negative")
+        
+        manual_poly = None
+        if manual_roof_polygon:
+            try:
+                manual_poly = json.loads(manual_roof_polygon)
+            except Exception:
+                raise HTTPException(status_code=422, detail="Invalid manual_roof_polygon JSON")
+
+        # Phase 2: SAM Prompt Generation
+        input_point, input_label = generate_sam_prompts(
+            img_proc, region_coordinates, roof_point_prompt, roof_point_label
+        )
+        
+        # Phase 3: SAM Roof Detection
+        predictor.set_image(img_proc)
+        masks, scores, _ = predictor.predict(
+            point_coords=input_point,
+            point_labels=input_label,
+            multimask_output=True
+        )
+        masks = np.array(masks)
+
+        # Phase 4: Roof Mask Selection
+        if manual_poly and len(manual_poly) >= 3:
+            roof_poly = manual_poly
+            roof_mask = np.zeros(img_proc.shape[:2], dtype=np.uint8)
+            cv2.fillPoly(roof_mask, [np.array(roof_poly, dtype=np.int32)], 1)
+            roof_idx = None
+        else:
+            roof_idx = mask_index if mask_index is not None and 0 <= mask_index < len(masks) else 0
+            roof_mask = (masks[roof_idx] > 0).astype(np.uint8)
+            
+            # Phase 5: Facade Filtering
+            if roof_type and roof_type.lower() == "tilted":
+                filtered_roof_mask = roof_mask.astype(bool)
+                facade_reduction_ratio = 0.0
+            else:
+                filtered_roof_mask = simple_facade_filter(img_proc, roof_mask.astype(bool))
+                original_area = np.sum(roof_mask)
+                filtered_area = np.sum(filtered_roof_mask)
+                facade_reduction_ratio = (original_area - filtered_area) / original_area if original_area > 0 else 0
+                
+                if filtered_area < original_area * 0.1:
+                    filtered_roof_mask = roof_mask.astype(bool)
+                    facade_reduction_ratio = 0.0
+            
+            roof_mask = filtered_roof_mask.astype(np.uint8)
+            roof_poly = extract_roof_polygon(roof_mask)
+        
+        roof_area = np.sum(roof_mask)
+
+        # Phase 6: Obstacle Detection (per-point SAM)
+        obstacles = []
+        obstacle_debug = []
+        if obstacle_point_prompt:
+            obs_pts = parse_point_prompts(obstacle_point_prompt)
+            if obs_pts is not None:
+                obs_labels = parse_label_prompts(obstacle_point_label, len(obs_pts))
+                if obs_labels is None:
+                    obs_labels = np.ones(len(obs_pts), dtype=int)
+                obstacles = detect_obstacles_per_point(
+                    predictor, obs_pts, obs_labels,
+                    roof_mask, roof_area, img_proc.shape,
+                    obstacle_debug,
+                )
+
+        # Phase 7: Usable Area Calculation (multi-polygon)
+        usable_polys = subtract_obstacles_mask_level(roof_mask, obstacles, img_proc.shape)
+        usable_area = 0
+        usable_area_m2 = None
+        for poly in usable_polys:
+            if poly and len(poly) >= 3:
+                usable_area += float(Polygon(poly).area)
+        if usable_area > 0 and meters_per_pixel:
+            usable_area_m2 = usable_area * (meters_per_pixel ** 2)
+
+        # Generate outputs
+        roof_mask_image = encode_mask_to_base64(roof_mask)
+        vis_img = visualize_results(img_proc.copy(), roof_poly, obstacles, usable_polys)
+        overlay_image = encode_image_to_base64(vis_img)
+        sam_masks = [encode_mask_to_base64(mask) for mask in masks]
+
+        return {
+            "roof_polygon": roof_poly,
+            "obstacles": obstacles,
+            "usable_polygon": usable_polys,
+            "usable_area": usable_area,
+            "usable_area_m2": usable_area_m2,
+            "roof_mask_image": roof_mask_image,
+            "overlay_image": overlay_image,
+            "sam_masks": sam_masks,
+            "roof_mask_index": roof_idx,
+            "facade_reduction_ratio": facade_reduction_ratio if 'facade_reduction_ratio' in locals() else 0.0,
+            "roof_type": roof_type,
+            "facade_filtering_applied": roof_type.lower() != "tilted" if roof_type else True,
+            "meters_per_pixel": meters_per_pixel,
+            "obstacle_debug": obstacle_debug,
+        }
+        
+    except Exception as e:
+        logger.error(f"Error in usable area detection: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ────────────────────────────────────────────────────────────
+# HELPER FUNCTIONS
+# ────────────────────────────────────────────────────────────
+def get_cardinal_direction(azimuth: float) -> str:
+    """Convert azimuth angle to cardinal direction."""
+    directions = [
+        (337.5, 22.5, "N"), (22.5, 67.5, "NE"), (67.5, 112.5, "E"), (112.5, 157.5, "SE"),
+        (157.5, 202.5, "S"), (202.5, 247.5, "SW"), (247.5, 292.5, "W"), (292.5, 337.5, "NW")
+    ]
+    for start, end, direction in directions:
+        if start > end:  # Handle wrap-around for North
+            if azimuth >= start or azimuth < end:
+                return direction
+        elif start <= azimuth < end:
+            return direction
+    return "N"  # Default fallback
+
+# ────────────────────────────────────────────────────────────
+# HELPER FUNCTION FOR PANEL POSITION TRANSFORMATION
+# ────────────────────────────────────────────────────────────
+
+def transform_panel_positions_for_response(panels: List[Dict]) -> List[Dict]:
+    """
+    Transform panel positions to include both 'center' and separate 'center_x', 'center_y' keys
+    for backward compatibility with different parts of the codebase.
+    """
+    transformed_panels = []
+    
+    for panel in panels:
+        # Start with the original panel data
+        transformed_panel = panel.copy()
+        
+        # If panel has 'center' as a list, also add separate center_x and center_y
+        if 'center' in panel and isinstance(panel['center'], (list, tuple)) and len(panel['center']) >= 2:
+            transformed_panel['center_x'] = panel['center'][0]
+            transformed_panel['center_y'] = panel['center'][1]
+        
+        # Also add 'angle' if not present (for test script compatibility)
+        if 'angle' not in transformed_panel:
+            transformed_panel['angle'] = 0.0  # Default angle
+            
+        transformed_panels.append(transformed_panel)
+    
+    return transformed_panels
+
+# ────────────────────────────────────────────────────────────
+# SOLAR PANEL PLACEMENT ENDPOINT (Phase 8-12)
+# ────────────────────────────────────────────────────────────  
+@app.post("/solar_panel_placement")
+async def solar_panel_placement(
+    image: UploadFile = File(..., description="Original roof image to overlay panels on"),
+    roof_polygon: str = Form(..., description="JSON list of [x, y] points for roof polygon"),
+    obstacles: str = Form(..., description="JSON list of obstacle objects with polygon, type, area_ratio"),
+    usable_polygon: str = Form(..., description="JSON list of polygons, each a list of [x, y] points (or legacy single polygon)"),
+    usable_area: float = Form(..., description="Usable area in pixels"),
+    roof_area: float = Form(..., description="Total roof area in pixels"),
+    
+    # Solar panel and system parameters
+    panel_width: float = Form(2.0, description="Panel width in meters"),
+    panel_height: float = Form(1.0, description="Panel height in meters"),
+    panel_spacing: str = Form('{"portrait": 0.3, "landscape": 0.3}', description="JSON dict: {'portrait': val, 'landscape': val} spacing in meters"),
+    panel_power: int = Form(400, description="Panel power in watts"),
+    
+    # Location parameters
+    latitude: float = Form(33.5731, description="Latitude for solar calculations"),
+    longitude: float = Form(-7.5898, description="Longitude for location"),
+    roof_azimuth: float = Form(180, description="Roof azimuth angle in degrees"),
+    roof_tilt: float = Form(30, description="Roof tilt angle in degrees"),
+    annual_irradiance: float = Form(2000, description="Annual solar irradiance kWh/m²/year"),
+    
+    # Financial parameters
+    electricity_rate: float = Form(1.2, description="Electricity rate in currency per kWh"),
+    panel_efficiency: float = Form(0.2, description="Panel efficiency (0-1)"),
+    system_efficiency: float = Form(0.85, description="System efficiency (0-1)"),
+    panel_cost: float = Form(300, description="Cost per panel in currency"),
+    installation_cost_per_panel: float = Form(100, description="Installation cost per panel"),
+    annual_maintenance_cost: float = Form(50, description="Annual maintenance cost"),
+    financing_years: int = Form(25, description="Financing period in years"),
+    discount_rate: float = Form(0.05, description="Discount rate for NPV calculation"),
+    electricity_price_increase: float = Form(0.03, description="Annual electricity price increase rate"),
+    
+    # Optional parameters
+    meters_per_pixel: Optional[float] = Form(0.3, description="Image scale: meters per pixel"),
+    roof_type: Optional[str] = Form("flat", description="Roof type: 'flat' or 'tilted'"),
+    visualization: Optional[bool] = Form(True, description="Generate visualization image"),
+    panel_count: Optional[int] = Form(None, description="Specific number of panels to place (optional, fills area if not provided)")
+):
+    """
+    Phase 8-12: Analyze solar panel placement for detected usable roof area.
+    Returns azimuth info, solar analysis, panel grid, and visualizations.
+    """
+    try:
+        # Read and decode the uploaded image
+        image_data = await image.read()
+        image_array = np.frombuffer(image_data, np.uint8)
+        original_img = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+        
+        if original_img is None:
+            raise HTTPException(status_code=422, detail="Invalid image format")
+        
+        img_height, img_width = original_img.shape[:2]
+        
+        # Parse input parameters
+        roof_poly = json.loads(roof_polygon)
+        obstacles_list = json.loads(obstacles)
+        usable_polys_raw = json.loads(usable_polygon)
+        if usable_polys_raw and isinstance(usable_polys_raw[0], list) and len(usable_polys_raw[0]) > 0 and not isinstance(usable_polys_raw[0][0], list):
+            usable_polys = [usable_polys_raw]
+        else:
+            usable_polys = usable_polys_raw
+
+        # Parse panel_spacing as dict
+        try:
+            spacing_dict = json.loads(panel_spacing) if isinstance(panel_spacing, str) else panel_spacing
+            portrait_spacing = float(spacing_dict.get("portrait", 0.3))
+            landscape_spacing = float(spacing_dict.get("landscape", 0.3))
+        except Exception:
+            portrait_spacing = 0.3
+            landscape_spacing = 0.3
+        
+        usable_area_m2 = usable_area * (meters_per_pixel ** 2) if meters_per_pixel else usable_area * 0.09
+        roof_area_m2 = roof_area * (meters_per_pixel ** 2) if meters_per_pixel else roof_area * 0.09
+
+        azimuth_info = {
+            "azimuth_angle": roof_azimuth,
+            "building_orientation": get_cardinal_direction(roof_azimuth),
+            "confidence": 0.8,
+            "method": "manual_input"
+        }
+        
+        solar_analysis = analyze_solar_panel_placement(
+            azimuth_info, roof_type, usable_area, obstacles_list, latitude
+        )
+        
+        angle_optimization = calculate_optimal_solar_angles(
+            azimuth_info, roof_type, latitude, optimize_for="annual"
+        )
+        
+        panel_grid_result = None
+        panel_grid_visualization = None
+        total_panels = 0
+        total_power_kw = 0
+        grid_timing = {}
+        
+        if usable_polys and azimuth_info.get('azimuth_angle') is not None:
+            logger.info(f"Starting panel grid calculation with scale: {meters_per_pixel} m/px")
+            grid_start_time = time.time()
+            
+            img_shape = (img_height, img_width)
+            usable_mask = np.zeros(img_shape, dtype=np.uint8)
+            for poly in usable_polys:
+                if poly and len(poly) >= 3:
+                    cv2.fillPoly(usable_mask, [np.array(poly, dtype=np.int32)], 1)
+            
+            obstacles_mask = np.zeros(img_shape, dtype=np.uint8)
+            for obs in obstacles_list:
+                if 'polygon' in obs:
+                    obs_poly = np.array(obs['polygon'], dtype=np.int32)
+                    cv2.fillPoly(obstacles_mask, [obs_poly], 1)
+            
+            panel_grid = SolarPanelGrid(panel_width_m=panel_width, panel_height_m=panel_height, panel_power=panel_power)
+            panel_width_px, panel_height_px = panel_grid.calculate_panel_dimensions_px(meters_per_pixel)
+            logger.info(f"Panel dimensions: {panel_width_px}x{panel_height_px} px ({panel_grid.panel_width_m}x{panel_grid.panel_height_m} m)")
+            
+            optimal_azimuth = angle_optimization.get('optimal_azimuth', roof_azimuth)
+            
+            orientation_start = time.time()
+            best_grid, portrait_grid, landscape_grid = panel_grid.compare_orientations(
+                usable_mask, optimal_azimuth, meters_per_pixel, obstacles_mask, panel_count,
+                portrait_spacing=portrait_spacing, landscape_spacing=landscape_spacing
+            )
+            orientation_time = time.time() - orientation_start
+            
+            grid_end_time = time.time()
+            total_grid_time = grid_end_time - grid_start_time
+            
+            grid_timing = {
+                "total_time_seconds": round(total_grid_time, 3),
+                "orientation_comparison_seconds": round(orientation_time, 3),
+                "setup_time_seconds": round(orientation_start - grid_start_time, 3)
+            }
+            
+            total_panels = best_grid.get("panel_count", 0)
+            total_power_kw = best_grid.get("total_power", 0) / 1000.0
+            
+            if panel_count is not None:
+                logger.info(f"Grid calculation completed in {total_grid_time:.3f}s - Best: {best_grid['mode']} with {total_panels} panels (requested: {panel_count})")
+            else:
+                logger.info(f"Grid calculation completed in {total_grid_time:.3f}s - Best: {best_grid['mode']} with {total_panels} panels (fill area mode)")
+            
+            panel_grid_result = {
+                "best_configuration": best_grid,
+                "portrait_configuration": portrait_grid,
+                "landscape_configuration": landscape_grid,
+                "performance_timing": grid_timing,
+                "panel_specifications": {
+                    "model": f"User-defined {panel_power}W",
+                    "power": panel_power,
+                    "dimensions_m": [panel_width, panel_height],
+                    "area_m2": panel_width * panel_height,
+                    "dimensions_px": [panel_width_px, panel_height_px]
+                },
+                "panel_count_constraint": panel_count,
+                "placement_mode": "constrained" if panel_count is not None else "fill_area"
+            }
+            
+            vis_start = time.time()
+            panel_grid_visualization = create_panel_grid_visualization(
+                original_img, best_grid, usable_polys, show_grid_lines=False
+            )
+            vis_time = time.time() - vis_start
+            grid_timing["visualization_seconds"] = round(vis_time, 3)
+            logger.info(f"Grid visualization completed in {vis_time:.3f}s")
+        
+        # Phase 12: Financial Analysis
+        if total_panels > 0:
+            # Annual energy production (kWh/year)
+            annual_energy_production = (
+                total_power_kw * annual_irradiance * panel_efficiency * system_efficiency
+            )
+            
+            # Annual savings (currency/year)
+            annual_savings = annual_energy_production * electricity_rate
+            
+            # Total system cost
+            total_system_cost = (total_panels * panel_cost) + (total_panels * installation_cost_per_panel)
+            
+            # Payback period (years)
+            net_annual_savings = annual_savings - annual_maintenance_cost
+            payback_period = total_system_cost / net_annual_savings if net_annual_savings > 0 else 999
+            
+            # ROI calculation
+            roi = (net_annual_savings * financing_years - total_system_cost) / total_system_cost * 100
+            
+            # NPV calculation (simplified)
+            npv = 0
+            for year in range(1, financing_years + 1):
+                yearly_cash_flow = net_annual_savings * ((1 + electricity_price_increase) ** (year - 1))
+                discounted_cash_flow = yearly_cash_flow / ((1 + discount_rate) ** year)
+                npv += discounted_cash_flow
+            npv -= total_system_cost
+        else:
+            annual_energy_production = 0
+            annual_savings = 0
+            total_system_cost = 0
+            payback_period = 0
+            roi = 0
+            npv = 0
+
+        # Generate proper visualization if requested
+        visualization_image = None
+        if visualization:
+            try:
+                if panel_grid_visualization is not None:
+                    # Use the sophisticated panel grid visualization
+                    visualization_image = encode_image_to_base64(panel_grid_visualization)
+                else:
+                    # Fallback: Create visualization showing roof area and estimated panels on original image
+                    viz_img = create_solar_panel_placement_visualization(
+                        original_img,
+                        roof_polygon=roof_poly,
+                        usable_polygon=usable_polys,
+                        obstacles=obstacles_list,
+                        panel_positions=best_grid.get("panels", []) if 'best_grid' in locals() else []
+                    )
+                    visualization_image = encode_image_to_base64(viz_img)
+            except Exception as e:
+                logger.warning(f"Failed to create visualization: {e}")
+                # Fallback to placeholder
+                visualization_image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+        return {
+            "roof_azimuth_analysis": azimuth_info,
+            "solar_analysis": solar_analysis,
+            "angle_optimization": angle_optimization,
+            "optimal_tilt_angle": angle_optimization.get('optimal_tilt', latitude),
+            "panel_grid": panel_grid_result,
+            "total_panels": total_panels,
+            "annual_energy_production": round(annual_energy_production, 2),
+            "annual_savings": round(annual_savings, 2),
+            "total_system_cost": round(total_system_cost, 2),
+            "payback_period": round(payback_period, 1),
+            "roi": round(roi, 1),
+            "npv": round(npv, 2),
+            "panel_positions": transform_panel_positions_for_response(best_grid.get("panels", []) if 'best_grid' in locals() and best_grid else []),
+            "visualization_image": visualization_image if visualization else None,
+            "panel_grid_image": encode_image_to_base64(panel_grid_visualization) if panel_grid_visualization is not None else None
+        }
+        
+    except json.JSONDecodeError as e:
+        raise HTTPException(status_code=422, detail=f"Invalid JSON in input parameters: {str(e)}")
+    except Exception as e:
+        logger.error(f"Error in solar panel placement: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
 
 # ────────────────────────────────────────────────────────────
@@ -1258,59 +1852,32 @@ def calculate_optimal_solar_angles(azimuth_info: Dict, roof_type: str, latitude:
 # ────────────────────────────────────────────────────────────
 class SolarPanelGrid:
     def __init__(self, panel_width_m=2.094, panel_height_m=1.038, panel_power=550):
-        """
-        Initialize solar panel grid with Jinko Solar 550W specifications.
-        Standard dimensions: 2094mm x 1038mm x 35mm
-        """
-        self.panel_width_m = panel_width_m    # 2.094m (landscape width)
-        self.panel_height_m = panel_height_m  # 1.038m (landscape height)
-        self.panel_power = panel_power        # 550W
-        self.shading_distance_factor = 2.5    # Factor for spacing between rows to avoid shading
-        
+        self.panel_width_m = panel_width_m
+        self.panel_height_m = panel_height_m
+        self.panel_power = panel_power
+        self.shading_distance_factor = 2.5
+
     def calculate_panel_dimensions_px(self, meters_per_pixel: float):
-        """Convert panel dimensions from meters to pixels."""
         if meters_per_pixel is None or meters_per_pixel <= 0:
-            # Fallback: assume reasonable pixel scale
-            meters_per_pixel = 0.1  # 10cm per pixel
-            
+            meters_per_pixel = 0.1
         panel_width_px = int(self.panel_width_m / meters_per_pixel)
         panel_height_px = int(self.panel_height_m / meters_per_pixel)
-        
         return panel_width_px, panel_height_px
-    
-    def calculate_shading_distance_px(self, panel_height_px: int, tilt_angle: float = 0.0, azimuth_deviation: float = 0.0):
-        """Fast calculation of spacing between panel rows to avoid shading."""
-        # Simplified: just use 20% extra spacing for flat panels (fast calculation)
-        if tilt_angle <= 5.0:
-            return max(int(panel_height_px * 1.2), panel_height_px + 5)
-        else:
-            # For tilted panels, use more spacing
-            return max(int(panel_height_px * 2.0), panel_height_px + 10)
-    
-    def generate_grid_portrait(self, usable_mask: np.ndarray, azimuth: float, meters_per_pixel: float, obstacles_mask: np.ndarray = None):
-        """Generate grid in portrait mode (panels taller than wide)."""
+
+    def generate_grid_portrait(self, usable_mask, azimuth, meters_per_pixel, obstacles_mask=None, max_panels=None, spacing=0.3):
         panel_width_px, panel_height_px = self.calculate_panel_dimensions_px(meters_per_pixel)
-        
-        # Portrait: width < height, so swap dimensions
-        grid_width = panel_height_px   # Portrait width (narrow)
-        grid_height = panel_width_px   # Portrait height (tall)
-        
-        return self._generate_grid_internal(usable_mask, azimuth, grid_width, grid_height, "portrait", obstacles_mask)
-    
-    def generate_grid_landscape(self, usable_mask: np.ndarray, azimuth: float, meters_per_pixel: float, obstacles_mask: np.ndarray = None):
-        """Generate grid in landscape mode (panels wider than tall)."""
+        grid_width = panel_height_px
+        grid_height = panel_width_px
+        return self._generate_grid_internal(usable_mask, azimuth, grid_width, grid_height, "portrait", obstacles_mask, max_panels, spacing)
+
+    def generate_grid_landscape(self, usable_mask, azimuth, meters_per_pixel, obstacles_mask=None, max_panels=None, spacing=0.3):
         panel_width_px, panel_height_px = self.calculate_panel_dimensions_px(meters_per_pixel)
-        
-        # Landscape: width > height
-        grid_width = panel_width_px    # Landscape width (wide)
-        grid_height = panel_height_px  # Landscape height (short)
-        
-        return self._generate_grid_internal(usable_mask, azimuth, grid_width, grid_height, "landscape", obstacles_mask)
-    
-    def _generate_grid_internal(self, usable_mask: np.ndarray, azimuth: float, grid_width: int, grid_height: int, mode: str, obstacles_mask: np.ndarray = None):
-        """Fast internal method to generate the actual grid with simplified checks."""
-        import math
-        
+        grid_width = panel_width_px
+        grid_height = panel_height_px
+        return self._generate_grid_internal(usable_mask, azimuth, grid_width, grid_height, "landscape", obstacles_mask, max_panels, spacing)
+    def _generate_grid_internal(self, usable_mask, azimuth, grid_width, grid_height, mode, obstacles_mask=None, max_panels=None, spacing=0.3):
+        import cv2
+        import numpy as np
         if usable_mask is None or np.sum(usable_mask) == 0:
             return {
                 "mode": mode,
@@ -1321,17 +1888,29 @@ class SolarPanelGrid:
                 "total_power": 0,
                 "error": "No usable area"
             }
-        
-        # Calculate spacing between rows for shading
         azimuth_deviation = abs(azimuth - 180.0)
         if azimuth_deviation > 180:
             azimuth_deviation = 360 - azimuth_deviation
-            
-        # Simple row spacing (optimized for speed)
-        row_spacing = max(int(grid_height * 1.2), grid_height + 5)  # 20% extra spacing
-        
-        # Find usable area bounds
-        rows, cols = np.where(usable_mask > 0)
+
+        # Convert spacing from meters to pixels
+        meters_per_pixel = getattr(self, 'meters_per_pixel', None) or 0.1
+        if 'meters_per_pixel' in locals() and locals()['meters_per_pixel']:
+            meters_per_pixel = locals()['meters_per_pixel']
+        panel_spacing_px = int(spacing / meters_per_pixel) if meters_per_pixel else 0
+
+        row_spacing = grid_height + panel_spacing_px  # Only apply spacing between rows (vertical), not columns
+
+        # Robust edge spacing: erode usable_mask by edge_spacing_px
+        edge_spacing_m = 0.5
+        edge_spacing_px = int(edge_spacing_m / meters_per_pixel) if meters_per_pixel else 0
+        if edge_spacing_px > 0:
+            kernel = np.ones((edge_spacing_px * 2 + 1, edge_spacing_px * 2 + 1), np.uint8)
+            eroded_mask = cv2.erode(usable_mask.astype(np.uint8), kernel, iterations=1)
+        else:
+            eroded_mask = usable_mask.copy()
+
+        # Use eroded mask for placement
+        rows, cols = np.where(eroded_mask > 0)
         if len(rows) == 0:
             return {
                 "mode": mode,
@@ -1340,56 +1919,50 @@ class SolarPanelGrid:
                 "panel_strings": [],
                 "grid_lines": [],
                 "total_power": 0,
-                "error": "No usable pixels"
+                "error": "No usable pixels after edge spacing"
             }
-            
         min_row, max_row = int(np.min(rows)), int(np.max(rows))
         min_col, max_col = int(np.min(cols)), int(np.max(cols))
-        
+
         panel_strings = []
         grid_lines = []
-        
-        # FAST GRID GENERATION: No rotation for speed (assume panels aligned with image)
-        current_row = min_row + 5  # Small margin from edge
+        total_panels_placed = 0
+        current_row = min_row
         string_id = 0
-        
-        while current_row + grid_height <= max_row - 5:  # Small margin
-            current_col = min_col + 5  # Small margin from edge
+
+        while current_row + grid_height <= max_row:
+            if max_panels is not None and total_panels_placed >= max_panels:
+                break
+            current_col = min_col
             current_string = []
-            
             col_index = 0
-            while current_col + grid_width <= max_col - 5:  # Small margin
-                # Simple rectangular panel (no rotation for speed)
+            while current_col + grid_width <= max_col:
+                if max_panels is not None and total_panels_placed >= max_panels:
+                    break
                 panel_corners = [
                     [current_col, current_row],
                     [current_col + grid_width, current_row],
                     [current_col + grid_width, current_row + grid_height],
                     [current_col, current_row + grid_height]
                 ]
-                
-                # Fast check: sample key points instead of full polygon
                 center_x = current_col + grid_width // 2
                 center_y = current_row + grid_height // 2
-                
-                # Check only center and corners (much faster than full polygon)
                 test_points = [
-                    (center_x, center_y),  # Center
-                    (current_col + 2, current_row + 2),  # Top-left
-                    (current_col + grid_width - 2, current_row + grid_height - 2)  # Bottom-right
+                    (center_x, center_y),
+                    (current_col + 2, current_row + 2),
+                    (current_col + grid_width - 2, current_row + grid_height - 2)
                 ]
-                
                 valid_panel = True
                 for px, py in test_points:
-                    if px < 0 or py < 0 or px >= usable_mask.shape[1] or py >= usable_mask.shape[0]:
+                    if px < 0 or py < 0 or px >= eroded_mask.shape[1] or py >= eroded_mask.shape[0]:
                         valid_panel = False
                         break
-                    if usable_mask[py, px] == 0:  # Not in usable area
+                    if eroded_mask[py, px] == 0:
                         valid_panel = False
                         break
-                    if obstacles_mask is not None and obstacles_mask[py, px] > 0:  # Hits obstacle
+                    if obstacles_mask is not None and obstacles_mask[py, px] > 0:
                         valid_panel = False
                         break
-                
                 if valid_panel:
                     panel_data = {
                         "corners": panel_corners,
@@ -1399,12 +1972,9 @@ class SolarPanelGrid:
                         "power": self.panel_power
                     }
                     current_string.append(panel_data)
-                
-                # Move to next column (no gap within string)
-                current_col += grid_width
+                    total_panels_placed += 1
+                current_col += grid_width  # no extra spacing between columns
                 col_index += 1
-            
-            # Add string if it has panels
             if current_string:
                 panel_strings.append({
                     "string_id": string_id,
@@ -1413,23 +1983,20 @@ class SolarPanelGrid:
                     "total_power": len(current_string) * self.panel_power,
                     "row_position": current_row
                 })
-            
-            # Move to next row
-            current_row += row_spacing
+            current_row += row_spacing  # no extra spacing between rows
             string_id += 1
-        
-        # Flatten all panels
+
         all_panels = []
         for string in panel_strings:
             all_panels.extend(string["panels"])
-        
+
         return {
             "mode": mode,
             "panel_count": len(all_panels),
             "panels": all_panels,
             "panel_strings": panel_strings,
             "string_count": len(panel_strings),
-            "grid_lines": [],  # Skip grid lines for speed
+            "grid_lines": [],
             "total_power": len(all_panels) * self.panel_power,
             "grid_spacing": row_spacing,
             "panel_dimensions_px": [grid_width, grid_height],
@@ -1437,31 +2004,37 @@ class SolarPanelGrid:
             "azimuth_deviation": azimuth_deviation,
             "shading_optimized": True
         }
-    
-    def compare_orientations(self, usable_mask: np.ndarray, azimuth: float, meters_per_pixel: float, obstacles_mask: np.ndarray = None):
-        """Compare portrait vs landscape orientations and return the best one."""
-        portrait_result = self.generate_grid_portrait(usable_mask, azimuth, meters_per_pixel, obstacles_mask)
-        landscape_result = self.generate_grid_landscape(usable_mask, azimuth, meters_per_pixel, obstacles_mask)
-        
-        # Choose orientation with more panels
-        if portrait_result["panel_count"] >= landscape_result["panel_count"]:
-            best_result = portrait_result
-            best_result["comparison"] = {
-                "portrait_panels": portrait_result["panel_count"],
-                "landscape_panels": landscape_result["panel_count"],
-                "chosen": "portrait"
-            }
+
+    def compare_orientations(self, usable_mask, azimuth, meters_per_pixel, obstacles_mask=None, max_panels=None, portrait_spacing=0.3, landscape_spacing=0.3):
+        portrait_result = self.generate_grid_portrait(usable_mask, azimuth, meters_per_pixel, obstacles_mask, max_panels, spacing=portrait_spacing)
+        landscape_result = self.generate_grid_landscape(usable_mask, azimuth, meters_per_pixel, obstacles_mask, max_panels, spacing=landscape_spacing)
+        if max_panels is not None:
+            portrait_count = portrait_result["panel_count"]
+            landscape_count = landscape_result["panel_count"]
+            if portrait_count <= max_panels and landscape_count <= max_panels:
+                best_result = portrait_result if portrait_count >= landscape_count else landscape_result
+            elif portrait_count <= max_panels:
+                best_result = portrait_result
+            elif landscape_count <= max_panels:
+                best_result = landscape_result
+            else:
+                portrait_diff = abs(portrait_count - max_panels)
+                landscape_diff = abs(landscape_count - max_panels)
+                best_result = portrait_result if portrait_diff <= landscape_diff else landscape_result
         else:
-            best_result = landscape_result
-            best_result["comparison"] = {
-                "portrait_panels": portrait_result["panel_count"],
-                "landscape_panels": landscape_result["panel_count"],
-                "chosen": "landscape"
-            }
-        
+            if portrait_result["panel_count"] >= landscape_result["panel_count"]:
+                best_result = portrait_result
+            else:
+                best_result = landscape_result
+        best_result["comparison"] = {
+            "portrait_panels": portrait_result["panel_count"],
+            "landscape_panels": landscape_result["panel_count"],
+            "chosen": best_result["mode"],
+            "max_panels_requested": max_panels
+        }
         return best_result, portrait_result, landscape_result
 
-def create_panel_grid_visualization(img: np.ndarray, grid_result: Dict, usable_poly: List[List[int]], show_grid_lines: bool = True) -> np.ndarray:
+def create_panel_grid_visualization(img: np.ndarray, grid_result: Dict, usable_polys: List[List[List[int]]], show_grid_lines: bool = True) -> np.ndarray:
     """Create clean visualization of solar panels with dark blue rectangles and visible spacing."""
     
     if not grid_result or grid_result.get("panel_count", 0) == 0:
@@ -1657,3 +2230,97 @@ def add_orientation_arrow(vis_img: np.ndarray, corners: np.ndarray, arrow_color:
         
     except Exception:
         pass  # Skip arrow if any errors
+
+
+def create_solar_panel_placement_visualization(
+    base_img: np.ndarray,
+    roof_polygon: List[List[int]], 
+    usable_polygon: List[List[List[int]]], 
+    obstacles: List[Dict], 
+    panel_positions: List[Dict]
+) -> np.ndarray:
+    """Create a visualization showing the roof area with placed solar panels on the original image."""
+    
+    img = base_img.copy()
+    height, width = img.shape[:2]
+    
+    def transform_point(point):
+        x = max(0, min(width - 1, int(point[0])))
+        y = max(0, min(height - 1, int(point[1])))
+        return (x, y)
+    
+    if roof_polygon:
+        roof_pts = np.array([transform_point(p) for p in roof_polygon], dtype=np.int32)
+        cv2.fillPoly(img, [roof_pts], (220, 220, 220))
+        cv2.polylines(img, [roof_pts], True, (100, 100, 100), 2)
+    
+    for poly in (usable_polygon or []):
+        if poly and len(poly) >= 3:
+            usable_pts = np.array([transform_point(p) for p in poly], dtype=np.int32)
+            cv2.fillPoly(img, [usable_pts], (200, 255, 200))
+            cv2.polylines(img, [usable_pts], True, (0, 150, 0), 2)
+    
+    # Draw obstacles (red)
+    for obstacle in obstacles:
+        if 'polygon' in obstacle:
+            obs_pts = np.array([transform_point(p) for p in obstacle['polygon']], dtype=np.int32)
+            cv2.fillPoly(img, [obs_pts], (200, 200, 255))  # Light red
+            cv2.polylines(img, [obs_pts], True, (0, 0, 200), 2)  # Red border
+    
+    # Draw solar panels (dark blue)
+    panel_color = (139, 69, 19)  # Dark blue in BGR format
+    panel_border_color = (80, 40, 10)  # Darker blue border
+    
+    for panel in panel_positions:
+        center_x = panel.get('center_x', 0)
+        center_y = panel.get('center_y', 0)
+        
+        # Transform center point
+        transformed_center = transform_point([center_x, center_y])
+        
+        # Create a small rectangle representing the panel
+        panel_width = int(6 * scale) if scale > 0.1 else 6
+        panel_height = int(3 * scale) if scale > 0.1 else 3
+        
+        # Ensure minimum visibility
+        panel_width = max(panel_width, 4)
+        panel_height = max(panel_height, 2)
+        
+        # Calculate rectangle corners
+        x1 = transformed_center[0] - panel_width // 2
+        y1 = transformed_center[1] - panel_height // 2
+        x2 = transformed_center[0] + panel_width // 2
+        y2 = transformed_center[1] + panel_height // 2
+        
+        # Draw panel as filled rectangle
+        cv2.rectangle(img, (x1, y1), (x2, y2), panel_color, -1)
+        cv2.rectangle(img, (x1, y1), (x2, y2), panel_border_color, 1)
+    
+    # Add legend/text info
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    font_scale = 0.4
+    font_thickness = 1
+    
+    # Legend
+    y_offset = 15
+    cv2.putText(img, f"Solar Panels: {len(panel_positions)}", (10, y_offset), font, font_scale, (0, 0, 0), font_thickness)
+    y_offset += 15
+    cv2.putText(img, f"Obstacles: {len(obstacles)}", (10, y_offset), font, font_scale, (0, 0, 0), font_thickness)
+    
+    # Color legend (small squares with labels)
+    legend_y = height - 60
+    # Usable area legend
+    cv2.rectangle(img, (10, legend_y), (20, legend_y + 10), (200, 255, 200), -1)
+    cv2.putText(img, "Usable Area", (25, legend_y + 8), font, font_scale, (0, 0, 0), font_thickness)
+    
+    # Obstacle legend
+    legend_y += 15
+    cv2.rectangle(img, (10, legend_y), (20, legend_y + 10), (200, 200, 255), -1)
+    cv2.putText(img, "Obstacles", (25, legend_y + 8), font, font_scale, (0, 0, 0), font_thickness)
+    
+    # Panel legend
+    legend_y += 15
+    cv2.rectangle(img, (10, legend_y), (20, legend_y + 10), panel_color, -1)
+    cv2.putText(img, "Solar Panels", (25, legend_y + 8), font, font_scale, (0, 0, 0), font_thickness)
+    
+    return img
